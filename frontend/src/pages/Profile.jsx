@@ -1,1018 +1,904 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
-import { useParams, Link, useLocation } from 'react-router-dom';
+import { useState, useEffect, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useI18n } from '../contexts/I18nContext';
 import { useAuth } from '../contexts/AuthContext';
-import { useConfirm, useToast } from '../components/Toast';
 import {
-    getUserProfile, getUserReviews, upsertUserProfile, uploadAvatar,
-    getProjects, getMyProjects, getUserProjects, getApplicationsForUser, getReceivedApplications,
-    updateApplicationStatus, getWrittenReviews, deleteReview, updateReview,
-    formatDate, formatMonthYear
-} from '../services/api';
-import { SKILLS_CATALOG, COLLEGES, MAJORS_BY_FACULTY } from '../data/constants';
-import { Edit3, Camera, Star, FolderKanban, MessageSquare, Save, X, Loader2, Mail, PenLine, Trash2, Check, RotateCcw, ClipboardCheck, Handshake, Clock, Share2, Award, Download, BookOpen } from 'lucide-react';
-import Cropper from 'react-easy-crop';
-import { getCroppedImg } from '../utils/cropImage';
-import CertificateModal from '../components/CertificateModal';
+    UserCircle, Mail, GraduationCap, Building2, Sparkles, Calendar,
+    FileCheck, ExternalLink, Upload, CheckCircle2, Clock, XCircle,
+    Save, Shield, Eye, AlertCircle, Lock, Globe, Linkedin, Loader2, Info,
+    FileText, RefreshCw
+} from 'lucide-react';
 import './Profile.css';
 
+const DEFAULT_OFFICIAL_PROVIDERS = [
+    {
+        id: 1,
+        name: 'Information Technology Institute (ITI)',
+        name_ar: 'معهد تكنولوجيا المعلومات (ITI)',
+        website_url: 'https://iti.gov.eg',
+        linkedin_url: 'https://www.linkedin.com/school/information-technology-institute-iti/'
+    },
+    {
+        id: 2,
+        name: 'National Telecommunication Institute (NTI)',
+        name_ar: 'المعهد القومي للاتصالات (NTI)',
+        website_url: 'https://nti.sci.eg',
+        linkedin_url: 'https://www.linkedin.com/school/national-telecommunication-institute/'
+    },
+    {
+        id: 3,
+        name: 'Digital Egypt Pioneers Initiative (DEPI)',
+        name_ar: 'مبادرة رواد مصر الرقمية (DEPI)',
+        website_url: 'https://depi.gov.eg',
+        linkedin_url: 'https://www.linkedin.com/company/digital-egypt-pioneers-initiative-depi/'
+    },
+    {
+        id: 4,
+        name: 'Creativa Innovation Hubs',
+        name_ar: 'مراكز إبداع مصر الرقمية (Creativa)',
+        website_url: 'https://creativa.gov.eg',
+        linkedin_url: 'https://www.linkedin.com/company/creativa-hubs/'
+    }
+];
+
+const TRACK_PRESETS = [
+    'Web Development',
+    'Mobile App Development',
+    'Artificial Intelligence & ML',
+    'Data Science & Analytics',
+    'Embedded Systems & IoT',
+    'Cybersecurity',
+    'Cloud & DevOps',
+    'UI/UX Design',
+    'Robotics & Automation',
+    'Computer Networks'
+];
+
+function formatDateForInput(dateStr) {
+    if (!dateStr) return '';
+    const match = String(dateStr).match(/^\d{4}-\d{2}-\d{2}/);
+    return match ? match[0] : String(dateStr).split(' ')[0] || '';
+}
+
 export default function Profile() {
-    const confirm = useConfirm();
-    const toast = useToast();
-    const { id } = useParams();
-    const location = useLocation();
-    const { t, lang } = useI18n();
-    const { user, profile: myProfile, refreshProfile } = useAuth();
-    const cleanId = (id && id !== 'undefined' && id !== 'null') ? id : null;
-    const isOwnProfile = !cleanId || cleanId == user?.id || cleanId == user?.academic_id || cleanId == user?.student_id || cleanId == user?.username;
-    const isStaff = (user?.role === 'ta' || user?.role === 'lecturer' || user?.role === 'professor' || user?.role === 'supervisor');
-    const [profile, setProfile] = useState(null);
-    const profileIsStaff = (profile?.role === 'ta' || profile?.role === 'lecturer' || profile?.role === 'professor' || profile?.role === 'supervisor');
-    const [reviews, setReviews] = useState([]);
-    const [projects, setProjects] = useState([]);
-    const [userCerts, setUserCerts] = useState([]);
-    const [selectedCertData, setSelectedCertData] = useState(null);
-    const [showCertModal, setShowCertModal] = useState(false);
+    const { lang } = useI18n();
+    const { user, profile: authProfile, refreshProfile } = useAuth();
+    const navigate = useNavigate();
+
     const [loading, setLoading] = useState(true);
-    const [tab, setTab] = useState(location.state?.tab || 'overview');
     const [saving, setSaving] = useState(false);
-    const [shareCopied, setShareCopied] = useState(false);
+    const [saveSuccess, setSaveSuccess] = useState(false);
+    const [errorMsg, setErrorMsg] = useState('');
 
-    // Edit profile modal (#9)
-    const [showEditModal, setShowEditModal] = useState(false);
-    const [editName, setEditName] = useState('');
-    const [editBio, setEditBio] = useState('');
-    const [editYear, setEditYear] = useState('');
-    const [editCollege, setEditCollege] = useState('');
-    const [editCustomCollege, setEditCustomCollege] = useState('');
-    const [editMajor, setEditMajor] = useState('');
-    const [editUsername, setEditUsername] = useState('');
-    const [editError, setEditError] = useState('');
+    // Active tab: 'training' | 'profile'
+    const [activeTab, setActiveTab] = useState(() => (user?.is_external === true || user?.is_external === 1 || user?.is_external === '1') ? 'training' : 'profile');
 
-    // Avatar cropper
-    const [imageToCrop, setImageToCrop] = useState(null);
-    const [crop, setCrop] = useState({ x: 0, y: 0 });
-    const [zoom, setZoom] = useState(1);
-    const [croppedAreaPixels, setCroppedAreaPixels] = useState(null);
-    const [isCropping, setIsCropping] = useState(false);
-    const [uploadError, setUploadError] = useState('');
-
-    // Availability time
-    const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-    const DAYS_AR = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
-    const TIME_SLOTS = ['morning', 'afternoon', 'evening'];
-    const TIME_LABELS = { morning: 'Morning', afternoon: 'Afternoon', evening: 'Evening' };
-    const TIME_LABELS_AR = { morning: 'صباحًا', afternoon: 'ظهرًا', evening: 'مساءً' };
-    const TIME_HOURS = { morning: '8AM-12PM', afternoon: '12PM-5PM', evening: '5PM-10PM' };
-    const [availability, setAvailability] = useState({});
-    const [editingAvailability, setEditingAvailability] = useState(false);
-    const [savingAvailability, setSavingAvailability] = useState(false);
-
-    // Invitations tab (#13)
-    const [sentApps, setSentApps] = useState([]);
-    const [receivedApps, setReceivedApps] = useState([]);
-    const [invLoading, setInvLoading] = useState(false);
-    const [invLoaded, setInvLoaded] = useState(false);
-
-    const availableMajors = useMemo(() => {
-        return MAJORS_BY_FACULTY[profile?.college_key] || [];
-    }, [profile?.college_key]);
-
-    const editAvailableMajors = useMemo(() => {
-        return MAJORS_BY_FACULTY[editCollege] || [];
-    }, [editCollege]);
-
-    const load = useCallback(async () => {
-        setLoading(true);
-        let p = isOwnProfile ? myProfile : null;
-        if (!p) {
-            p = await getUserProfile(cleanId);
-        }
-        setProfile(p);
-        if (p) {
-            const targetId = p.id || p.user_id;
-            const [revs, projs] = await Promise.all([
-                targetId ? getUserReviews(targetId) : [],
-                isOwnProfile ? getMyProjects() : (targetId ? getUserProjects(targetId) : []),
-            ]);
-            setReviews(revs || []);
-            setProjects(projs || []);
-            // Fetch certificates
+    // Helper for auth headers
+    const authHeaders = (extra = {}) => {
+        let uid = user?.id || user?.uuid || user?.student_id;
+        if (!uid) {
             try {
-                const certRes = await fetch(`/api/training/certificates/list_user.php${targetId ? `?user_id=${targetId}` : ''}`);
-                const certData = await certRes.json();
-                if (certRes.ok) setUserCerts(certData.certificates || []);
-            } catch (e) { console.error(e); }
-            // Load availability from profile
-            try {
-                const avail = p.availability ? (typeof p.availability === 'string' ? JSON.parse(p.availability) : p.availability) : {};
-                setAvailability(avail);
-            } catch { setAvailability({}); }
+                const storedStr = sessionStorage.getItem('erth_session_cache');
+                if (storedStr) {
+                    const stored = JSON.parse(storedStr);
+                    uid = stored?.data?.user?.id || stored?.data?.user?.uuid;
+                }
+            } catch (_) {}
         }
-        setLoading(false);
-    }, [id, myProfile, isOwnProfile]);
-
-    useEffect(() => { load(); }, [load]);
-
-    // Load invitations when tab switches
-    useEffect(() => {
-        if (location.state?.tab && location.state.tab !== tab) {
-            setTab(location.state.tab);
-        }
-    }, [location.state?.tab]);
-
-    useEffect(() => {
-        if (tab === 'invitations' && isOwnProfile && !invLoading && !invLoaded) {
-            loadInvitations();
-        }
-    }, [tab, invLoaded]);
-
-    const loadInvitations = async () => {
-        setInvLoading(true);
-        const [sent, received] = await Promise.all([
-            getApplicationsForUser(),
-            getReceivedApplications(),
-        ]);
-        setSentApps(sent || []);
-        setReceivedApps(received || []);
-        setInvLoading(false);
-        setInvLoaded(true);
-    };
-
-    const loadWrittenReviews = async () => {
-        setWrittenLoading(true);
-        const wr = await getWrittenReviews();
-        setWrittenReviews(wr || []);
-        setWrittenLoading(false);
-        setWrittenLoaded(true);
-    };
-
-    const handleInviteAction = async (appId, status) => {
-        await updateApplicationStatus(appId, status);
-        loadInvitations();
-    };
-
-    // Edit profile modal handlers
-    const openEditModal = () => {
-        setEditName(profile?.full_name || profile?.full_name || '');
-        setEditBio(profile?.bio || '');
-        setEditYear(profile?.academic_year || '');
-        const colKey = profile?.college_key || '';
-        const isPredefined = COLLEGES.some(c => c.key === colKey);
-        if (colKey) {
-            if (isPredefined) {
-                setEditCollege(colKey);
-                setEditCustomCollege('');
-            } else {
-                setEditCollege('other');
-                setEditCustomCollege(colKey);
-            }
-        } else {
-            setEditCollege('');
-            setEditCustomCollege('');
-        }
-        setEditMajor(profile?.major || '');
-        setEditUsername(profile?.username || '');
-        setEditError('');
-        setShowEditModal(true);
-    };
-
-    const handleSaveProfile = async () => {
-        setEditError('');
-
-        // Validate Username client-side
-        if (editUsername) {
-            const trimmed = editUsername.trim();
-            if (trimmed.length < 3 || trimmed.length > 16) {
-                setEditError(t('error_username_invalid'));
-                return;
-            }
-            if (!/^[a-zA-Z0-9_\.]+$/.test(trimmed)) {
-                setEditError(t('error_username_invalid'));
-                return;
-            }
-        } else {
-            setEditError(lang === 'ar' ? 'اسم المستخدم مطلوب' : 'Username is required');
-            return;
-        }
-
-        const collegeKeyFinal = editCollege === 'other' ? editCustomCollege.trim() : editCollege;
-        if (editCollege === 'other' && !editCustomCollege.trim()) {
-            setEditError(lang === 'ar' ? 'يرجى كتابة اسم الكلية المخصصة' : 'Please type your custom college name');
-            return;
-        }
-
-        setSaving(true);
-        const res = await upsertUserProfile({
-            full_name: editName,
-            bio: editBio,
-            academic_year: editYear || undefined,
-            college_key: collegeKeyFinal || undefined,
-            major: editMajor || undefined,
-            username: editUsername.trim() || undefined,
-        });
-
-        if (res && !res.success) {
-            setEditError(res.error?.message || (lang === 'ar' ? 'فشل حفظ الملف الشخصي' : 'Failed to save profile'));
-            setSaving(false);
-            return;
-        }
-
-        await refreshProfile();
-        setSaving(false);
-        setShowEditModal(false);
-        load();
-    };
-
-    const handleAvatar = async (e) => {
-        const file = e.target.files?.[0];
-        if (!file) return;
-        setUploadError('');
-        if (file.size > 10 * 1024 * 1024) { 
-            setUploadError(lang === 'ar' ? 'الصورة كبيرة جدًا (الحد الأقصى ١٠ ميجابايت)' : 'Image too large (max 10MB)'); 
-            setTimeout(() => setUploadError(''), 3000);
-            return; 
-        }
-        const reader = new FileReader();
-        reader.onload = () => {
-            setImageToCrop(reader.result);
-            setZoom(1);
-            setCrop({ x: 0, y: 0 });
+        const token = localStorage.getItem('token') || localStorage.getItem('auth_token') || uid;
+        return {
+            ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
+            ...(uid ? { 'X-User-Id': String(uid) } : {}),
+            ...extra
         };
-        reader.readAsDataURL(file);
-        e.target.value = ''; // reset input
     };
 
-    const confirmCrop = async () => {
-        try {
-            setIsCropping(true);
-            const croppedFile = await getCroppedImg(imageToCrop, croppedAreaPixels);
-            if (croppedFile) {
-                await uploadAvatar(croppedFile);
-                await refreshProfile();
-                load();
+    // Profile data state (strictly uneditable/read-only personal & academic info)
+    const [profileData, setProfileData] = useState({
+        full_name: '',
+        student_id: '',
+        email: '',
+        major: '',
+        department: '',
+        academic_year: '',
+        role: '',
+        is_external: false,
+        training_type: 'internal'
+    });
+
+    const isTrainee = (profileData.role || user?.role || 'trainee') === 'trainee';
+    const isExternal = isTrainee && Boolean(
+        profileData.is_external === true ||
+        profileData.is_external === 1 ||
+        profileData.is_external === '1'
+    );
+
+    useEffect(() => {
+        if (!isExternal && activeTab === 'training') {
+            setActiveTab('profile');
+        }
+    }, [isExternal, activeTab]);
+
+    // External Training state (editable by student)
+    const [trainingData, setTrainingData] = useState({
+        course_id: '',
+        training_start_date: '',
+        final_track: '',
+        provider_type: 'contracted', // 'contracted' | 'custom'
+        provider_id: '1',
+        custom_provider_name: '',
+        custom_provider_website: '',
+        custom_provider_linkedin: '',
+        verification_doc_url: '',
+        verification_status: 'pending',
+        verification_feedback: ''
+    });
+
+    const [availableProviders, setAvailableProviders] = useState(DEFAULT_OFFICIAL_PROVIDERS);
+
+    // File upload state
+    const [verifFile, setVerifFile] = useState(null);
+    const [isReplacingDoc, setIsReplacingDoc] = useState(false);
+    const [uploadingDoc, setUploadingDoc] = useState(false);
+    const [uploadSuccess, setUploadSuccess] = useState(false);
+    const [uploadError, setUploadError] = useState('');
+    const fileInputRef = useRef(null);
+
+    // Fetch profile and enrollment info
+    const loadProfileData = async () => {
+        setLoading(true);
+        setErrorMsg('');
+
+        // Baseline prefill from current AuthContext so UI never shows empty
+        if (user) {
+            const isUserExt = Boolean(user.is_external === true || user.is_external === 1 || user.is_external === '1');
+            setProfileData({
+                full_name: user.full_name || '',
+                student_id: user.student_id || user.academic_id || '',
+                email: user.email || '',
+                major: user.major || '',
+                department: user.department || '',
+                academic_year: user.academic_year || '',
+                role: user.role || 'trainee',
+                is_external: isUserExt,
+                training_type: isUserExt ? 'external' : 'internal'
+            });
+            if (!isUserExt) {
+                setActiveTab('profile');
             }
-        } catch (e) {
-            console.error(e);
+            if (user.final_track) {
+                setTrainingData(prev => ({ ...prev, final_track: user.final_track }));
+            }
+            if (user.training_start_date) {
+                setTrainingData(prev => ({ ...prev, training_start_date: formatDateForInput(user.training_start_date) }));
+            }
+            if (user.verification_doc_url || user.external_enrollment?.verification_doc_url) {
+                setTrainingData(prev => ({
+                    ...prev,
+                    verification_doc_url: user.verification_doc_url || user.external_enrollment?.verification_doc_url || '',
+                    verification_status: user.verification_status || user.external_enrollment?.verification_status || 'pending',
+                    verification_feedback: user.verification_feedback || user.external_enrollment?.verification_feedback || ''
+                }));
+            }
+        }
+
+        try {
+            const uidParam = user?.id || user?.uuid;
+            const url = uidParam ? `/api/users/profile.php?id=${encodeURIComponent(uidParam)}` : '/api/users/profile.php';
+            const res = await fetch(url, {
+                headers: authHeaders(),
+                credentials: 'include'
+            });
+            const data = await res.json();
+            if (res.ok && data) {
+                const isExt = Boolean(data.is_external === true || data.is_external === 1 || data.is_external === '1');
+                setProfileData({
+                    full_name: data.full_name || user?.full_name || '',
+                    student_id: data.student_id || data.academic_id || user?.student_id || '',
+                    email: data.email || user?.email || '',
+                    major: data.major || user?.major || '',
+                    department: data.department || user?.department || '',
+                    academic_year: data.academic_year || user?.academic_year || '',
+                    role: data.role || user?.role || 'trainee',
+                    is_external: isExt,
+                    training_type: isExt ? 'external' : 'internal'
+                });
+                if (!isExt) {
+                    setActiveTab('profile');
+                }
+
+                if (data.available_providers && Array.isArray(data.available_providers) && data.available_providers.length > 0) {
+                    setAvailableProviders(data.available_providers);
+                } else {
+                    setAvailableProviders(DEFAULT_OFFICIAL_PROVIDERS);
+                }
+
+                const act = data.active_training;
+                const fetchedStartDate = formatDateForInput(data.training_start_date || act?.training_start_date || user?.training_start_date || '');
+                const fetchedTrack = data.final_track || act?.final_track || user?.final_track || '';
+                const fetchedDocUrl = data.verification_doc_url || act?.verification_doc_url || user?.verification_doc_url || user?.external_enrollment?.verification_doc_url || '';
+                const fetchedVerifStatus = data.verification_status || act?.verification_status || user?.verification_status || user?.external_enrollment?.verification_status || 'pending';
+                const fetchedFeedback = data.verification_feedback || act?.verification_feedback || user?.verification_feedback || user?.external_enrollment?.verification_feedback || '';
+
+                setTrainingData(prev => ({
+                    ...prev,
+                    course_id: act?.course_id || prev.course_id || '',
+                    training_start_date: fetchedStartDate || prev.training_start_date || '',
+                    final_track: fetchedTrack || prev.final_track || '',
+                    provider_type: act?.provider_id ? 'contracted' : (act?.custom_provider_name ? 'custom' : prev.provider_type),
+                    provider_id: act?.provider_id ? String(act.provider_id) : (prev.provider_id || '1'),
+                    custom_provider_name: act?.custom_provider_name || prev.custom_provider_name || '',
+                    custom_provider_website: act?.custom_provider_website || prev.custom_provider_website || '',
+                    custom_provider_linkedin: act?.custom_provider_linkedin || prev.custom_provider_linkedin || '',
+                    verification_doc_url: fetchedDocUrl || prev.verification_doc_url || '',
+                    verification_status: fetchedVerifStatus || prev.verification_status || 'pending',
+                    verification_feedback: fetchedFeedback || prev.verification_feedback || ''
+                }));
+            }
+        } catch (err) {
+            console.error('Failed to fetch profile details:', err);
         } finally {
-            setIsCropping(false);
-            setImageToCrop(null);
+            setLoading(false);
         }
     };
 
-    const handleRemoveAvatar = async () => {
-        const ok = await confirm({
-            title: lang === 'ar' ? 'حذف الصورة الشخصية' : 'Remove Profile Photo',
-            message: lang === 'ar' ? 'هل أنت متأكد من حذف صورتك الشخصية؟' : 'Remove your profile photo?',
-            variant: 'danger',
-            confirmText: lang === 'ar' ? 'حذف' : 'Remove'
-        });
-        if (!ok) return;
-        await upsertUserProfile({ avatar_url: null });
-        await refreshProfile();
-        toast?.success(lang === 'ar' ? 'تم حذف الصورة الشخصية' : 'Profile photo removed');
-        load();
+    useEffect(() => {
+        loadProfileData();
+    }, [user]);
+
+    // Save training data updates
+    const handleSaveTraining = async (e) => {
+        if (e) e.preventDefault();
+        setSaving(true);
+        setErrorMsg('');
+        setSaveSuccess(false);
+
+        try {
+            const payload = {
+                course_id: trainingData.course_id,
+                training_start_date: trainingData.training_start_date,
+                final_track: trainingData.final_track,
+                provider_id: trainingData.provider_type === 'contracted' ? (trainingData.provider_id || '1') : null,
+                custom_provider_name: trainingData.provider_type === 'custom' ? trainingData.custom_provider_name : '',
+                custom_provider_website: trainingData.provider_type === 'custom' ? trainingData.custom_provider_website : '',
+                custom_provider_linkedin: trainingData.provider_type === 'custom' ? trainingData.custom_provider_linkedin : ''
+            };
+
+            const res = await fetch('/api/users/profile.php', {
+                method: 'POST',
+                headers: authHeaders({ 'Content-Type': 'application/json' }),
+                body: JSON.stringify(payload),
+                credentials: 'include'
+            });
+            const data = await res.json();
+            if (res.ok && (data.ok || data.success)) {
+                setSaveSuccess(true);
+                try {
+                    const cacheStr = sessionStorage.getItem('erth_session_cache');
+                    if (cacheStr) {
+                        const cacheObj = JSON.parse(cacheStr);
+                        if (cacheObj?.data?.user) {
+                            cacheObj.data.user.training_start_date = trainingData.training_start_date;
+                            cacheObj.data.user.final_track = trainingData.final_track;
+                            sessionStorage.setItem('erth_session_cache', JSON.stringify(cacheObj));
+                        }
+                    }
+                } catch (_) {}
+                if (refreshProfile) refreshProfile();
+                setTimeout(() => setSaveSuccess(false), 3500);
+            } else {
+                setErrorMsg(data.error || (lang === 'ar' ? 'حدث خطأ أثناء حفظ التعديلات' : 'Failed to save changes'));
+            }
+        } catch (err) {
+            setErrorMsg(lang === 'ar' ? 'حدث خطأ أثناء حفظ التعديلات' : 'Error saving changes');
+        } finally {
+            setSaving(false);
+        }
     };
 
-    const getSkillName = (sid) => {
-        const s = SKILLS_CATALOG.find(x => x.id === (sid.id || sid.skill_id || sid));
-        return s ? (lang === 'ar' ? s.ar : s.en) : (sid.id || sid.skill_id || sid);
+    // Upload / update verification document
+    const handleUploadVerificationDoc = async (e) => {
+        e.preventDefault();
+        if (!verifFile) {
+            setUploadError(lang === 'ar' ? 'يرجى اختيار ملف الوثيقة أولاً' : 'Please select a document file first');
+            return;
+        }
+
+        setUploadingDoc(true);
+        setUploadError('');
+        setUploadSuccess(false);
+
+        try {
+            const formData = new FormData();
+            formData.append('verification_file', verifFile);
+            if (trainingData.course_id) {
+                formData.append('course_id', trainingData.course_id);
+            }
+            if (trainingData.provider_type === 'custom') {
+                formData.append('custom_provider_name', trainingData.custom_provider_name);
+                formData.append('custom_provider_website', trainingData.custom_provider_website);
+                formData.append('custom_provider_linkedin', trainingData.custom_provider_linkedin);
+            }
+
+            const res = await fetch('/api/training/verification/upload.php', {
+                method: 'POST',
+                headers: authHeaders(),
+                body: formData,
+                credentials: 'include'
+            });
+            const data = await res.json();
+            if (res.ok && data.success) {
+                setUploadSuccess(true);
+                setVerifFile(null);
+                setIsReplacingDoc(false);
+                if (fileInputRef.current) fileInputRef.current.value = '';
+                if (data.verification_doc_url) {
+                    const newUrl = data.verification_doc_url;
+                    setTrainingData(prev => ({
+                        ...prev,
+                        verification_doc_url: newUrl,
+                        verification_status: 'pending',
+                        verification_feedback: ''
+                    }));
+                    try {
+                        const cacheStr = sessionStorage.getItem('erth_session_cache');
+                        if (cacheStr) {
+                            const cacheObj = JSON.parse(cacheStr);
+                            if (cacheObj?.data?.user) {
+                                cacheObj.data.user.verification_doc_url = newUrl;
+                                cacheObj.data.user.verification_status = 'pending';
+                                sessionStorage.setItem('erth_session_cache', JSON.stringify(cacheObj));
+                            }
+                        }
+                    } catch (_) {}
+                    if (user) {
+                        user.verification_doc_url = newUrl;
+                        user.verification_status = 'pending';
+                    }
+                }
+                // Reload profile data to refresh document status
+                loadProfileData();
+                setTimeout(() => setUploadSuccess(false), 4000);
+            } else {
+                setUploadError(data.error || 'Failed to upload verification document');
+            }
+        } catch (err) {
+            setUploadError(lang === 'ar' ? 'فشل رفع الملف، يرجى المحاولة مرة أخرى' : 'Failed to upload file');
+        } finally {
+            setUploadingDoc(false);
+        }
     };
 
-    // Rating breakdown (#12) — 3 criteria
-    const avgCommitment = reviews.length > 0 ? (reviews.reduce((s, r) => s + (r.commitment_rating || r.rating || 0), 0) / reviews.length).toFixed(1) : null;
-    const avgQuality = reviews.length > 0 ? (reviews.reduce((s, r) => s + (r.quality_rating || r.rating || 0), 0) / reviews.length).toFixed(1) : null;
-    const avgCollaboration = reviews.length > 0 ? (reviews.reduce((s, r) => s + (r.collaboration_rating || r.rating || 0), 0) / reviews.length).toFixed(1) : null;
-    const overallAvg = reviews.length > 0 ? (((parseFloat(avgCommitment) + parseFloat(avgQuality) + parseFloat(avgCollaboration)) / 3).toFixed(1)) : null;
+    if (loading && !profileData.full_name) {
+        return (
+            <div className="profile-loading-state">
+                <Loader2 className="spin text-primary" size={36} />
+                <p>{lang === 'ar' ? 'جاري تحميل الملف الشخصي...' : 'Loading profile...'}</p>
+            </div>
+        );
+    }
 
-    const pendingInvCount = (sentApps.filter(a => a.status === 'pending').length + receivedApps.filter(a => a.status === 'pending').length);
-
-    // Profile completion calculation
-    const completionItems = [
-        { key: 'avatar', done: !!profile?.avatar_url },
-        { key: 'bio', done: !!(profile?.bio && profile.bio.trim().length > 0) },
-        { key: 'year', done: !!profile?.academic_year },
-        ...(profile?.college_key ? [{ key: 'major', done: !!profile?.major }] : []),
-    ];
-    const doneCount = completionItems.filter(i => i.done).length;
-    const totalCount = completionItems.length;
-    const completionPct = totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0;
-    const completionColor = completionPct >= 100 ? 'var(--primary)' : completionPct >= 60 ? 'var(--amber)' : 'var(--accent)';
-
-    if (loading) return <div className="loading-state"><div className="spinner" /></div>;
-    if (!profile) return <div className="empty-state"><h3>{t('error_not_found')}</h3></div>;
+    const initials = (profileData.full_name || user?.full_name || 'U')
+        .split(' ')
+        .filter(Boolean)
+        .slice(0, 2)
+        .map(n => n[0])
+        .join('')
+        .toUpperCase();
 
     return (
-        <div className="profile-page">
-            {/* Header */}
-            <div className="profile-header">
-                {uploadError && (
-                    <div style={{ position: 'absolute', top: '1rem', left: '1rem', right: '1rem', padding: '0.75rem', background: 'rgba(244,63,94,0.1)', color: 'var(--rose)', borderRadius: '8px', zIndex: 10, textAlign: 'center', fontSize: '0.875rem', border: '1px solid var(--border)' }}>
-                        {uploadError}
+        <div className="profile-page-container" dir={lang === 'ar' ? 'rtl' : 'ltr'}>
+            {/* Top Banner / Hero Card */}
+            <div className="profile-hero-card">
+                <div className="profile-hero-main">
+                    <div className="profile-avatar-circle">
+                        {initials}
                     </div>
-                )}
-                <div className="profile-avatar-wrap">
-                    <div className="profile-avatar">
-                        {profile.avatar_url ? <img src={profile.avatar_url} alt="" /> : <span>{(profile.full_name || profile.full_name || '?')[0].toUpperCase()}</span>}
-                    </div>
-                    {isOwnProfile && (
-                        <div className="avatar-actions">
-                            <label className="avatar-edit-btn" title="Change photo">
-                                <Camera size={14} />
-                                <input type="file" accept="image/*" onChange={handleAvatar} hidden />
-                            </label>
-                            {profile.avatar_url && (
-                                <button className="avatar-remove-btn" onClick={handleRemoveAvatar} title="Remove photo">
-                                    <X size={14} />
-                                </button>
+                    <div className="profile-hero-info">
+                        <div className="profile-name-row">
+                            <h2 className="profile-full-name">{profileData.full_name || 'Student Name'}</h2>
+                            <span className="profile-role-badge">
+                                {profileData.role === 'trainer' ? (lang === 'ar' ? 'مشرف تدريب' : 'Trainer') :
+                                 profileData.role === 'admin' ? (lang === 'ar' ? 'مسؤول النظام' : 'Admin') :
+                                 (lang === 'ar' ? 'متدرب ميداني' : 'Trainee')}
+                            </span>
+                        </div>
+                        <div className="profile-meta-tags">
+                            {profileData.student_id && (
+                                <span className="profile-meta-chip">
+                                    <GraduationCap size={14} />
+                                    <strong>{profileData.student_id}</strong>
+                                </span>
+                            )}
+                            <span className="profile-meta-chip">
+                                <Mail size={14} />
+                                {profileData.email}
+                            </span>
+                            {trainingData.final_track && (
+                                <span className="profile-meta-chip profile-meta-chip--highlight">
+                                    <Sparkles size={14} />
+                                    {trainingData.final_track}
+                                </span>
                             )}
                         </div>
-                    )}
-                </div>
-                <div className="profile-info">
-                    <h1>{profile.full_name || profile.full_name || user?.email}</h1>
-                    {profile.username && (
-                        <span className="profile-username">@{profile.username}</span>
-                    )}
-                    <div className="profile-meta">
-                        {(profile.is_admin || user?.is_admin || profile.role === 'admin' || user?.role === 'admin') && (
-                            <>
-                                <span className="profile-badge profile-badge--admin" style={{ background: 'linear-gradient(135deg, #6366f1, #a855f7)', color: 'white', padding: '2px 8px', borderRadius: '4px', fontSize: '0.7rem', fontWeight: 'bold', textTransform: 'uppercase' }}>{lang === 'ar' ? 'مسؤول النظام' : 'ADMIN'}</span>
-                                <span className="meta-dot"></span>
-                            </>
-                        )}
-                        {profile.role && profile.role !== 'student' && profile.role !== 'admin' && (
-                            <>
-                                <span className="profile-badge profile-badge--staff" style={{ background: 'var(--indigo)', color: 'white', padding: '2px 8px', borderRadius: '4px', fontSize: '0.7rem', fontWeight: 'bold', textTransform: 'uppercase' }}>{profile.role}</span>
-                                <span className="meta-dot"></span>
-                            </>
-                        )}
-                        {profile.college_name && (
-                            <>
-                                <span>{profile.college_name}</span>
-                                <span className="meta-dot"></span>
-                            </>
-                        )}
-                        {(!profile.role || profile.role === 'student') && profile.academic_year && (
-                            <>
-                                <span>Year {profile.academic_year}</span>
-                                <span className="meta-dot"></span>
-                            </>
-                        )}
-                        {(!profile.role || profile.role === 'student') && profile.major && (
-                            <>
-                                <span>{profile.major}</span>
-                                <span className="meta-dot"></span>
-                            </>
-                        )}
-                        {overallAvg && (
-                            <>
-                                <span className="profile-rating"><Star size={14} /> {overallAvg}</span>
-                                <span className="meta-dot"></span>
-                            </>
-                        )}
-                        {profile.created_at && (
-                            <span className="profile-joined-date">{t('member_since')} {formatMonthYear(profile.created_at)}</span>
-                        )}
                     </div>
-                    <p className="profile-bio">{profile.bio && profile.bio.trim() ? profile.bio : <span className="muted">{lang === 'ar' ? 'لم يُضف نبذة شخصية بعد' : 'No bio provided yet'}</span>}</p>
-                    
-
-
-                    {/* Profile Completion Bar */}
-                    {isOwnProfile && completionPct < 100 && (
-                        <div className="profile-completion">
-                            <div className="profile-completion-header">
-                                <span>{lang === 'ar' ? 'اكتمال الملف الشخصي' : 'Profile Completion'}</span>
-                                {completionPct >= 100 ? (
-                                    <span className="profile-completion-done" style={{ display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
-                                        <Check size={12} /> {lang === 'ar' ? 'مكتمل' : 'Complete'}
-                                    </span>
-                                ) : (
-                                    <span style={{ color: completionColor, fontWeight: 700 }}>{completionPct}%</span>
-                                )}
-                            </div>
-                            <div className="profile-completion-track">
-                                <div className="profile-completion-fill" style={{ width: `${completionPct}%`, background: completionColor }} />
-                            </div>
-                            {completionPct < 100 && (
-                                <div className="profile-completion-items">
-                                    {completionItems.filter(i => !i.done).map(item => {
-                                        const label = item.key === 'avatar' ? (lang === 'ar' ? 'أضف صورة شخصية' : 'Add a profile photo')
-                                            : item.key === 'bio' ? (lang === 'ar' ? 'أضف نبذة شخصية' : 'Write a short bio')
-                                                : item.key === 'year' ? (lang === 'ar' ? 'حدّد سنتك الدراسية' : 'Set your academic year')
-                                                        : (lang === 'ar' ? 'حدّد تخصصك' : 'Set your major');
-                                        const action = item.key === 'avatar' ? () => document.querySelector('.avatar-edit-btn')?.click()
-                                                : openEditModal;
-                                        return (
-                                            <button key={item.key} className="profile-completion-todo" onClick={action} title={label}>
-                                                + {label}
-                                            </button>
-                                        );
-                                    })}
-                                </div>
-                            )}
-                        </div>
-                    )}
-
-                    {/* Rating breakdown (#12) */}
-                    {overallAvg && (
-                        <div className="profile-rating-breakdown">
-                            <div className="rating-bar-item">
-                                <span className="rating-bar-label">{lang === 'ar' ? 'الالتزام' : 'Commitment'}</span>
-                                <div className="rating-bar-track"><div className="rating-bar-fill" style={{ width: `${(avgCommitment / 5) * 100}%`, background: 'var(--indigo)' }} /></div>
-                                <span className="rating-bar-value">{avgCommitment}</span>
-                            </div>
-                            <div className="rating-bar-item">
-                                <span className="rating-bar-label">{lang === 'ar' ? 'الجودة' : 'Quality'}</span>
-                                <div className="rating-bar-track"><div className="rating-bar-fill" style={{ width: `${(avgQuality / 5) * 100}%`, background: 'var(--teal)' }} /></div>
-                                <span className="rating-bar-value">{avgQuality}</span>
-                            </div>
-                            <div className="rating-bar-item">
-                                <span className="rating-bar-label">{lang === 'ar' ? 'التعاون' : 'Collaboration'}</span>
-                                <div className="rating-bar-track"><div className="rating-bar-fill" style={{ width: `${(avgCollaboration / 5) * 100}%`, background: 'var(--amber)' }} /></div>
-                                <span className="rating-bar-value">{avgCollaboration}</span>
-                            </div>
-                        </div>
-                    )}
                 </div>
 
-                {isOwnProfile && (
-                    <div className="profile-header-actions">
-                        <button className="profile-action-btn" onClick={openEditModal}>
-                            <Edit3 size={14} /> {t('edit_profile')}
-                        </button>
+                {isExternal && activeTab === 'training' && (
+                    <div className="profile-hero-actions">
                         <button
-                            className={`profile-action-btn ${shareCopied ? 'profile-action-btn--copied' : ''}`}
-                            onClick={() => {
-                                const url = `${window.location.origin}/u/${profile.id}`;
-                                navigator.clipboard.writeText(url).then(() => {
-                                    setShareCopied(true);
-                                    setTimeout(() => setShareCopied(false), 2500);
-                                });
-                            }}
+                            type="button"
+                            className="btn btn-primary"
+                            onClick={handleSaveTraining}
+                            disabled={saving}
+                            style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}
                         >
-                            {shareCopied
-                                ? <><Check size={14} /> {lang === 'ar' ? '\u062a\u0645 \u0627\u0644\u0646\u0633\u062e!' : 'Copied!'}</>
-                                : <><Share2 size={14} /> {lang === 'ar' ? '\u0645\u0634\u0627\u0631\u0643\u0629' : 'Share Profile'}</>
-                            }
+                            {saving ? <Loader2 size={16} className="spin" /> : <Save size={16} />}
+                            <span>{lang === 'ar' ? 'حفظ التعديلات' : 'Save Changes'}</span>
                         </button>
                     </div>
                 )}
             </div>
 
-            {/* Tabs */}
-            <div className="profile-tabs">
-                {[
-                    ...(!profileIsStaff ? [{ key: 'overview', label: t('skills_section') }] : []),
-                    { key: 'projects', label: t('projects_section') },
-                    { key: 'certificates', label: `${lang === 'ar' ? 'الشهادات' : 'Certificates'}${userCerts.length > 0 ? ` (${userCerts.length})` : ''}` },
-                    { key: 'reviews', label: `${t('reviews_section')} (${reviews.length})` },
-                    ...(isOwnProfile ? [
-                        { key: 'invitations', label: `${lang === 'ar' ? 'الطلبات' : 'Applications'}${pendingInvCount > 0 ? ` (${pendingInvCount})` : ''}` },
-                    ] : []),
-                ].map(tb => (
-                    <button key={tb.key} className={`profile-tab ${tab === tb.key ? 'profile-tab--active' : ''}`} onClick={() => setTab(tb.key)}>
-                        {tb.label}
+            {/* Notifications / Alerts */}
+            {saveSuccess && (
+                <div className="profile-alert profile-alert--success">
+                    <CheckCircle2 size={18} />
+                    <span>{lang === 'ar' ? 'تم حفظ بيانات التدريب بنجاح!' : 'Training details saved successfully!'}</span>
+                </div>
+            )}
+            {errorMsg && (
+                <div className="profile-alert profile-alert--error">
+                    <AlertCircle size={18} />
+                    <span>{errorMsg}</span>
+                </div>
+            )}
+
+            {/* Navigation Tabs */}
+            {isExternal && (
+                <div className="profile-nav-tabs">
+                    <button
+                        className={`profile-tab-btn ${activeTab === 'training' ? 'active' : ''}`}
+                        onClick={() => setActiveTab('training')}
+                    >
+                        <Building2 size={17} />
+                        <span>{lang === 'ar' ? 'بيانات التدريب الميداني والجهة' : 'Field Training & Provider'}</span>
                     </button>
-                ))}
-            </div>
+                    <button
+                        className={`profile-tab-btn ${activeTab === 'profile' ? 'active' : ''}`}
+                        onClick={() => setActiveTab('profile')}
+                    >
+                        <UserCircle size={17} />
+                        <span>{lang === 'ar' ? 'البيانات الشخصية والأكاديمية' : 'Personal & Academic Info'}</span>
+                    </button>
+                </div>
+            )}
 
-            {/* Tab content */}
-            {tab === 'overview' && (() => {
-                const rawSkills = profile.skills || profile.user_skills || [];
-                // Build category-grouped map
-                const grouped = {};
-                rawSkills.forEach(s => {
-                    const sid = s.id || s.skill_id || s;
-                    const catalog = SKILLS_CATALOG.find(x => x.id === sid);
-                    const catKey = catalog ? catalog.cat_en : 'Other';
-                    const catLabel = catalog
-                        ? (lang === 'ar' ? catalog.cat_ar : catalog.cat_en)
-                        : 'Other';
-                    const name = catalog ? (lang === 'ar' ? catalog.ar : catalog.en) : sid;
-                    if (!grouped[catKey]) grouped[catKey] = { label: catLabel, skills: [] };
-                    grouped[catKey].skills.push({ name, level: s.level || s.proficiency || 0, id: sid });
-                });
+            {/* Tab 1: Field & External Training Details (Only visible to External Students) */}
+            {isExternal && activeTab === 'training' && (
+                <div className="profile-section-card">
+                    <div className="profile-section-header">
+                        <div className="profile-section-title">
+                            <Building2 size={20} className="text-primary" />
+                            <h3>{lang === 'ar' ? 'بيانات التدريب الميداني والجهة الخارجية' : 'Field Training & External Provider'}</h3>
+                        </div>
+                        <p className="profile-section-desc">
+                            {lang === 'ar'
+                                ? 'يمكنك هنا تعديل تاريخ بدء التدريب، وتحديد المسار التخصصي، واختيار جهة التدريب (ITI / NTI / DEPI أو الشركات الخاصة)، وتحديث وثيقة الإثبات.'
+                                : 'Edit your training start date, technical track, training provider (ITI, NTI, DEPI, or Custom), and upload verification documents.'}
+                        </p>
+                    </div>
 
-                const levelLabel = (lvl) => {
-                    if (!lvl || lvl < 2) return lang === 'ar' ? 'مبتدئ' : 'Beginner';
-                    if (lvl < 4) return lang === 'ar' ? 'متوسط' : 'Intermediate';
-                    return lang === 'ar' ? 'متقدم' : 'Advanced';
-                };
-                const levelColor = (lvl) => {
-                    if (!lvl || lvl < 2) return 'var(--amber)';
-                    if (lvl < 4) return 'var(--teal)';
-                    return 'var(--primary)';
-                };
-
-                return (
-                    <div className="profile-section animate-fade-in">
-                        <div className="skills-section-header">
-                            <h3>{t('skills_section')}</h3>
-                            <div className="skills-section-meta">
-                                {rawSkills.length > 0 && (
-                                    <span className="skills-total-badge">{rawSkills.length} {lang === 'ar' ? 'مهارة' : 'skills'}</span>
-                                )}
-                            </div>
+                    <form onSubmit={handleSaveTraining} className="profile-training-form">
+                        {/* Training Start Date */}
+                        <div className="form-group profile-highlight-field">
+                            <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 700, fontSize: '0.9rem' }}>
+                                <Calendar size={16} style={{ color: '#f59e0b' }} />
+                                <span>{lang === 'ar' ? 'تاريخ بداية التدريب الفعلي (Training Start Date)' : 'Actual Training Start Date'}</span>
+                            </label>
+                            <input
+                                type="date"
+                                value={formatDateForInput(trainingData.training_start_date)}
+                                onChange={e => setTrainingData({ ...trainingData, training_start_date: e.target.value })}
+                                style={{ fontSize: '1rem', fontWeight: 600 }}
+                            />
+                            <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '4px' }}>
+                                {lang === 'ar' ? 'تاريخ بدء أول يوم تدريب في الجهة المستضيفة.' : 'The official start date of your internship or training.'}
+                            </span>
                         </div>
 
-                        {rawSkills.length === 0 ? (
-                            <div className="skills-empty">
-                                <div className="skills-empty-icon" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                                    <BookOpen size={36} className="text-muted" />
-                                </div>
-                                <p>{t('no_skills')}</p>
-                            </div>
-                        ) : (
-                            <div className="skills-categories">
-                                {Object.entries(grouped).map(([catKey, { label, skills: catSkills }]) => (
-                                    <div key={catKey} className="skills-category-card">
-                                        <div className="skills-category-header">
-                                            <span className="skills-category-name">{label}</span>
-                                            <span className="skills-category-count">{catSkills.length}</span>
-                                        </div>
-                                        <div className="skills-list">
-                                            {catSkills.map((sk, i) => (
-                                                <div key={i} className="skill-row">
-                                                    <div className="skill-row-top">
-                                                        <span className="skill-row-name">{sk.name}</span>
-                                                        {sk.level > 0 && (
-                                                            <span className="skill-row-level" style={{ color: levelColor(sk.level) }}>
-                                                                {levelLabel(sk.level)}
-                                                            </span>
-                                                        )}
-                                                    </div>
-                                                </div>
-                                            ))}
-                                        </div>
-                                    </div>
+                        {/* Technical Track */}
+                        <div className="form-group">
+                            <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 700, fontSize: '0.9rem' }}>
+                                <Sparkles size={16} style={{ color: '#2563eb' }} />
+                                <span>{lang === 'ar' ? 'المسار التقني التخصصي (Technical Track)' : 'Technical Track / Specialization'}</span>
+                            </label>
+                            <input
+                                type="text"
+                                value={trainingData.final_track}
+                                onChange={e => setTrainingData({ ...trainingData, final_track: e.target.value })}
+                                placeholder={lang === 'ar' ? 'مثال: Web Development / Embedded Systems' : 'e.g. Web Development, Embedded Systems'}
+                            />
+                            {/* Track preset chips */}
+                            <div className="profile-track-chips">
+                                {TRACK_PRESETS.map((tr) => (
+                                    <button
+                                        key={tr}
+                                        type="button"
+                                        className={`track-chip ${trainingData.final_track === tr ? 'active' : ''}`}
+                                        onClick={() => setTrainingData({ ...trainingData, final_track: tr })}
+                                    >
+                                        {tr}
+                                    </button>
                                 ))}
                             </div>
-                        )}
-                    </div>
-                );
-            })()}
+                        </div>
 
-            {/* Availability Time Section */}
-            {tab === 'overview' && (
-                <div className="profile-section animate-fade-in" style={{ marginTop: '1rem' }}>
-                    <div className="availability-header">
-                        <h3><Clock size={16} /> {lang === 'ar' ? 'أوقات التوافر' : 'Availability Schedule'}</h3>
-                        {isOwnProfile && !editingAvailability && (
-                            <button className="btn btn-outline btn-sm" onClick={() => setEditingAvailability(true)}>
-                                <Edit3 size={14} /> {lang === 'ar' ? 'تعديل' : 'Edit'}
-                            </button>
-                        )}
-                        {isOwnProfile && editingAvailability && (
-                            <div className="availability-edit-actions">
-                                <button className="btn btn-ghost btn-sm" onClick={() => {
-                                    setEditingAvailability(false);
-                                    // Revert to saved
-                                    try {
-                                        const avail = profile.availability ? (typeof profile.availability === 'string' ? JSON.parse(profile.availability) : profile.availability) : {};
-                                        setAvailability(avail);
-                                    } catch { setAvailability({}); }
-                                }}>
-                                    <X size={14} /> {lang === 'ar' ? 'إلغاء' : 'Cancel'}
-                                </button>
-                                <button className="btn btn-primary btn-sm" disabled={savingAvailability} onClick={async () => {
-                                    setSavingAvailability(true);
-                                    await upsertUserProfile({ availability: JSON.stringify(availability) });
-                                    await refreshProfile();
-                                    setSavingAvailability(false);
-                                    setEditingAvailability(false);
-                                    load();
-                                }}>
-                                    {savingAvailability ? <Loader2 size={14} className="spin" /> : <Save size={14} />} {lang === 'ar' ? 'حفظ' : 'Save'}
-                                </button>
+                        {/* Provider Selection */}
+                        <div className="form-group" style={{ marginTop: '0.5rem' }}>
+                            <label style={{ fontWeight: 700, fontSize: '0.9rem', marginBottom: '0.35rem' }}>
+                                {lang === 'ar' ? 'جهة التدريب الميداني' : 'Training Host Provider'}
+                            </label>
+                            <div className="profile-provider-type-toggle">
+                                <label className={`provider-radio-card ${trainingData.provider_type === 'contracted' ? 'active' : ''}`}>
+                                    <input
+                                        type="radio"
+                                        name="provider_type"
+                                        checked={trainingData.provider_type === 'contracted'}
+                                        onChange={() => setTrainingData({ ...trainingData, provider_type: 'contracted' })}
+                                    />
+                                    <div className="provider-radio-content">
+                                        <strong>{lang === 'ar' ? 'جهة حكومية معتمدة (ITI / NTI / DEPI)' : 'Official Partner (ITI / NTI / DEPI)'}</strong>
+                                        <p>{lang === 'ar' ? 'معهد تكنولوجيا المعلومات أو المعهد القومي أو رواد مصر الرقمية' : 'Governmental contracted institutes'}</p>
+                                    </div>
+                                </label>
+
+                                <label className={`provider-radio-card ${trainingData.provider_type === 'custom' ? 'active' : ''}`}>
+                                    <input
+                                        type="radio"
+                                        name="provider_type"
+                                        checked={trainingData.provider_type === 'custom'}
+                                        onChange={() => setTrainingData({ ...trainingData, provider_type: 'custom' })}
+                                    />
+                                    <div className="provider-radio-content">
+                                        <strong>{lang === 'ar' ? 'شركة خاصة أو جهة خارجية أخرى' : 'Private Company / Custom Host'}</strong>
+                                        <p>{lang === 'ar' ? 'تدريب بشركة برمجيات خاصة أو مؤسسة صناعية' : 'Internship at a private software/tech company'}</p>
+                                    </div>
+                                </label>
+                            </div>
+                        </div>
+
+                        {/* If Contracted Provider */}
+                        {trainingData.provider_type === 'contracted' && (
+                            <div className="form-group" style={{ marginTop: '0.75rem' }}>
+                                <label style={{ fontWeight: 700, fontSize: '0.9rem', marginBottom: '0.35rem' }}>
+                                    {lang === 'ar' ? 'اختر الجهة المعتمدة' : 'Select Contracted Institute'}
+                                </label>
+                                <select
+                                    value={trainingData.provider_id || '1'}
+                                    onChange={e => setTrainingData({ ...trainingData, provider_id: e.target.value })}
+                                    className="profile-provider-select"
+                                >
+                                    {availableProviders.map(p => (
+                                        <option key={p.id} value={p.id}>
+                                            {lang === 'ar' ? (p.name_ar ? `${p.name_ar} (${p.name})` : p.name) : `${p.name} — ${p.name_ar || ''}`}
+                                        </option>
+                                    ))}
+                                </select>
                             </div>
                         )}
-                    </div>
-                    <p className="availability-desc">
-                        {lang === 'ar'
-                            ? 'الأوقات التي يكون فيها هذا العضو متاحًا للعمل الجماعي'
-                            : 'Times when this member is available for teamwork and collaboration'}
-                    </p>
-                    <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch', borderRadius: 'var(--radius-md)' }}>
-                        <div className="availability-grid">
-                            <div className="availability-grid-header">
-                                <div className="availability-corner"></div>
-                                {DAYS.map((day, i) => (
-                                    <div key={day} className="availability-day-label">
-                                        {lang === 'ar' ? DAYS_AR[i] : day}
-                                    </div>
-                                ))}
-                            </div>
-                            {TIME_SLOTS.map(slot => (
-                                <div key={slot} className="availability-grid-row">
-                                    <div className="availability-slot-label">
-                                        <span className="availability-slot-name">{lang === 'ar' ? TIME_LABELS_AR[slot] : TIME_LABELS[slot]}</span>
-                                        <span className="availability-slot-hours">{TIME_HOURS[slot]}</span>
-                                    </div>
-                                    {DAYS.map(day => {
-                                        const key = `${day}_${slot}`;
-                                        const isActive = availability[key];
-                                        return (
-                                            <div
-                                                key={key}
-                                                className={`availability-cell ${isActive ? 'availability-cell--active' : ''} ${editingAvailability ? 'availability-cell--editable' : ''}`}
-                                                onClick={() => {
-                                                    if (!editingAvailability) return;
-                                                    setAvailability(prev => ({ ...prev, [key]: !prev[key] }));
-                                                }}
-                                                title={`${lang === 'ar' ? DAYS_AR[DAYS.indexOf(day)] : day} - ${lang === 'ar' ? TIME_LABELS_AR[slot] : TIME_LABELS[slot]}`}
-                                            >
-                                                {isActive && <Check size={14} />}
-                                            </div>
-                                        );
-                                    })}
-                                </div>
-                            ))}
-                        </div>
-                    </div>
-                    {Object.values(availability).filter(Boolean).length === 0 && !editingAvailability && (
-                        <div className="availability-empty">
-                            <Clock size={20} />
-                            <p>{lang === 'ar' ? 'لم يتم تحديد أوقات التوافر بعد' : 'No availability set yet'}</p>
-                            {isOwnProfile && (
-                                <button className="btn btn-primary btn-sm" onClick={() => setEditingAvailability(true)}>
-                                    {lang === 'ar' ? 'حدد أوقاتك' : 'Set your availability'}
-                                </button>
-                            )}
-                        </div>
-                    )}
-                </div>
-            )}
 
-            {tab === 'projects' && (
-                <div className="profile-section animate-fade-in">
-                    {projects.length === 0 ? (
-                        <p className="muted">{t('no_projects')}</p>
-                    ) : (
-                        <div className="profile-projects">
-                            {projects.map(p => (
-                                <Link key={p.id} to={`/project/${p.id}`} className="profile-project-card">
-                                    <FolderKanban size={16} />
-                                    <div>
-                                        <span className="project-card-title">{p.title}</span>
-                                        <span className="project-card-status" style={{ color: p.status === 'open' ? 'var(--green)' : p.status === 'completed' ? 'var(--muted)' : 'var(--amber)' }}>
-                                            {p.status}
-                                        </span>
-                                    </div>
-                                </Link>
-                            ))}
-                        </div>
-                    )}
-                </div>
-            )}
-
-            {tab === 'reviews' && (
-                <div className="profile-section animate-fade-in">
-                    {reviews.length === 0 ? (
-                        <p className="muted">{t('no_reviews')}</p>
-                    ) : (
-                        <div className="profile-reviews">
-                            {reviews.map((r, i) => {
-                                const avg = ((r.commitment_rating || r.rating || 0) + (r.quality_rating || r.rating || 0) + (r.collaboration_rating || r.rating || 0)) / 3;
-                                return (
-                                    <div key={i} className="review-card">
-                                        <div className="review-card-top">
-                                            <span className="review-author">{r.reviewer_name || 'Anonymous'}</span>
-                                            <span className="review-avg">{avg.toFixed(1)}</span>
-                                        </div>
-                                        <div className="review-breakdown">
-                                            <span title={t('commitment')} style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}><ClipboardCheck size={14} /> {t('commitment')} {r.commitment_rating || r.rating || 0}/5</span>
-                                            <span title={t('quality')} style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}><Star size={14} /> {t('quality')} {r.quality_rating || r.rating || 0}/5</span>
-                                            <span title={t('collaboration')} style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}><Handshake size={14} /> {t('collaboration')} {r.collaboration_rating || r.rating || 0}/5</span>
-                                        </div>
-                                        {r.comment && <p className="review-comment">"{r.comment}"</p>}
-                                        {r.created_at && <span className="review-date">{formatDate(r.created_at)}</span>}
-                                    </div>
-                                );
-                            })}
-                        </div>
-                    )}
-                </div>
-            )}
-
-            {/* Invitations tab (#13) */}
-            {tab === 'invitations' && isOwnProfile && (
-                <div className="profile-section animate-fade-in">
-                    {invLoading ? (
-                        <div className="loading-state"><div className="spinner" /></div>
-                    ) : (
-                        <div className="invitations-container">
-                            {/* Sent Applications */}
-                            <div className="inv-section">
-                                <h3>{lang === 'ar' ? 'طلبات أرسلتها' : 'Applications You Sent'}</h3>
-                                {sentApps.length === 0 ? (
-                                    <p className="muted">{lang === 'ar' ? 'لم تتقدم لأي مشروع بعد.' : "You haven't applied to any projects yet."}</p>
-                                ) : (
-                                    <div className="inv-list">
-                                        {sentApps.map(a => (
-                                            <div key={a.id} className="inv-card">
-                                                <div className="inv-card-top">
-                                                    <span className="inv-project">{lang === 'ar' ? (a.projects?.title || a.projects?.title) : (a.projects?.title || '—')}</span>
-                                                    <span className={`inv-badge inv-badge--${a.status}`}>
-                                                        {a.status === 'accepted' ? 'Accepted' : a.status === 'rejected' ? 'Declined' : 'Pending'}
-                                                    </span>
-                                                </div>
-                                                {a.message && <p className="inv-message">{a.message}</p>}
-                                                {a.created_at && <span className="inv-date">{formatDate(a.created_at)}</span>}
-                                                {a.status === 'rejected' && (
-                                                    <button className="btn btn-ghost btn-sm" onClick={() => handleInviteAction(a.id, 'pending')}>
-                                                        <RotateCcw size={14} /> Re-apply
-                                                    </button>
-                                                )}
-                                            </div>
-                                        ))}
-                                    </div>
-                                )}
-                            </div>
-
-                            {/* Received Applications */}
-                            <div className="inv-section">
-                                <h3>{lang === 'ar' ? 'طلبات واردة' : 'Applications Received'}</h3>
-                                {receivedApps.length === 0 ? (
-                                    <p className="muted">{lang === 'ar' ? 'لا أحد تقدم لمشاريعك بعد.' : 'No one has applied to your projects yet.'}</p>
-                                ) : (
-                                    <div className="inv-list">
-                                        {receivedApps.map(a => (
-                                            <div key={a.id} className="inv-card">
-                                                <div className="inv-card-top">
-                                                    <div>
-                                                        <Link to={`/profile/${a.applicant_id}`} className="inv-sender" style={{ fontWeight: 600, color: 'var(--primary)', textDecoration: 'none' }}>
-                                                            {a.applicant?.full_name || 'Unknown'}
-                                                        </Link>
-                                                        <span className="inv-project-sm">{lang === 'ar' ? 'لمشروع: ' : 'For: '}{lang === 'ar' ? (a.projects?.title || a.projects?.title) : (a.projects?.title || '—')}</span>
-                                                    </div>
-                                                    <span className={`inv-badge inv-badge--${a.status}`}>
-                                                        {a.status === 'accepted' ? 'Accepted' : a.status === 'rejected' ? 'Declined' : 'Pending'}
-                                                    </span>
-                                                </div>
-                                                {a.message && <p className="inv-message">{a.message}</p>}
-                                                {a.status === 'pending' && (
-                                                    <div className="inv-actions">
-                                                        <button className="btn btn-primary btn-sm" onClick={() => handleInviteAction(a.id, 'accepted')}>
-                                                            <Check size={14} /> Accept
-                                                        </button>
-                                                        <button className="btn btn-ghost btn-sm" onClick={() => handleInviteAction(a.id, 'rejected')}>
-                                                            <X size={14} /> Decline
-                                                        </button>
-                                                    </div>
-                                                )}
-                                            </div>
-                                        ))}
-                                    </div>
-                                )}
-                            </div>
-                        </div>
-                    )}
-                </div>
-            )}
-
-            {/* Certificates Tab */}
-            {tab === 'certificates' && (
-                <div className="profile-section animate-fade-in">
-                    <h3 style={{ marginBottom: '1.25rem', fontSize: '1.1rem', color: 'var(--text-1)', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                        <Award size={20} style={{ color: 'var(--amber)' }} />
-                        {lang === 'ar' ? 'الشهادات المكتسبة' : 'Earned Completion Certificates'}
-                    </h3>
-                    {userCerts.length === 0 ? (
-                        <p className="muted">{lang === 'ar' ? 'لا توجد شهادات صيفية صادرة لك بعد.' : 'No summer training certificates issued to you yet.'}</p>
-                    ) : (
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '1rem' }}>
-                            {userCerts.map(cert => (
-                                <div key={cert.id} style={{ background: 'var(--bg-subtle)', border: '1px solid var(--border)', borderRadius: '12px', padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                                        <div style={{ width: '42px', height: '42px', borderRadius: '50%', background: 'linear-gradient(135deg, var(--primary), #b8860b)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', flexShrink: 0 }}>
-                                            <Award size={22} />
-                                        </div>
-                                        <div>
-                                            <h4 style={{ margin: 0, fontSize: '0.95rem', color: 'var(--text-1)' }}>{cert.course_title}</h4>
-                                            <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Code: {cert.cert_code}</span>
-                                        </div>
-                                    </div>
-                                    <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                                        Issued on {cert.issued_at ? new Date(cert.issued_at).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '2026'}
-                                    </div>
-                                    <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.25rem' }}>
-                                        <button
-                                            className="btn btn-outline btn-sm"
-                                            style={{ flex: 1, gap: '0.35rem' }}
-                                            onClick={() => {
-                                                setSelectedCertData({
-                                                    studentName: profile?.full_name || profile?.full_name || 'Trainee',
-                                                    courseTitle: cert.course_title,
-                                                    issueDate: cert.issued_at ? new Date(cert.issued_at).toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric' }) : '10 August 2026',
-                                                    certCode: cert.cert_code,
-                                                    downloadUrl: `/api/training/certificates/download.php?code=${cert.cert_code}`,
-                                                    courseId: cert.course_id,
-                                                    traineeId: cert.trainee_id
-                                                });
-                                                setShowCertModal(true);
-                                            }}
-                                        >
-                                            <Award size={14} /> Preview
-                                        </button>
-                                        <a
-                                            href={`/api/training/certificates/download.php?code=${cert.cert_code}`}
-                                            target="_blank"
-                                            rel="noopener noreferrer"
-                                            className="btn btn-primary btn-sm"
-                                            style={{ gap: '0.35rem' }}
-                                        >
-                                            <Download size={14} /> Download
-                                        </a>
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
-                    )}
-                </div>
-            )}
-
-            {/* Edit Profile Modal (#9) */}
-            {showEditModal && (
-                <div className="modal-overlay" onClick={e => { if (e.target === e.currentTarget) setShowEditModal(false); }}>
-                    <div className="modal-box">
-                        <div className="modal-header">
-                            <h3>{t('edit_profile')}</h3>
-                            <button className="modal-close" onClick={() => setShowEditModal(false)}><X size={18} /></button>
-                        </div>
-                        <div className="modal-body">
-                            {editError && (
-                                <div className="form-error" style={{ color: 'var(--rose)', background: 'rgba(244,63,94,0.1)', border: '1px solid rgba(244,63,94,0.2)', padding: '8px 12px', borderRadius: '6px', fontSize: '0.875rem', marginBottom: '1.25rem', fontWeight: 500 }}>
-                                    {editError}
-                                </div>
-                            )}
-                            <div className="form-group">
-                                <label>{lang === 'ar' ? 'الاسم الكامل' : 'Full Name'}</label>
-                                <input type="text" value={editName} onChange={e => setEditName(e.target.value)} />
-                            </div>
-                            <div className="form-group">
-                                <label>{t('username')}</label>
-                                <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                                    <span style={{ position: 'absolute', left: lang === 'ar' ? 'unset' : '12px', right: lang === 'ar' ? '12px' : 'unset', color: 'var(--text-3)', fontWeight: 600 }}>@</span>
+                        {/* If Custom Provider */}
+                        {trainingData.provider_type === 'custom' && (
+                            <div className="profile-custom-provider-grid" style={{ marginTop: '0.75rem' }}>
+                                <div className="form-group">
+                                    <label>{lang === 'ar' ? 'اسم الشركة / المؤسسة' : 'Company / Entity Name'}</label>
                                     <input
                                         type="text"
-                                        value={editUsername}
-                                        onChange={e => setEditUsername(e.target.value.replace(/[^a-zA-Z0-9_\.]/g, ''))}
-                                        style={{ paddingLeft: lang === 'ar' ? '12px' : '28px', paddingRight: lang === 'ar' ? '28px' : '12px' }}
-                                        placeholder={lang === 'ar' ? 'اسم_المستخدم' : 'username'}
+                                        value={trainingData.custom_provider_name}
+                                        onChange={e => setTrainingData({ ...trainingData, custom_provider_name: e.target.value })}
+                                        placeholder={lang === 'ar' ? 'اسم جهة التدريب' : 'Host company name'}
+                                        required={trainingData.provider_type === 'custom'}
                                     />
                                 </div>
-                                <span style={{ fontSize: '0.75rem', color: 'var(--text-3)', marginTop: '4px', display: 'block' }}>
-                                    {t('username_hint')}
-                                </span>
+                                <div className="form-group">
+                                    <label>{lang === 'ar' ? 'الموقع الإلكتروني للجهة' : 'Company Website'}</label>
+                                    <input
+                                        type="url"
+                                        value={trainingData.custom_provider_website}
+                                        onChange={e => setTrainingData({ ...trainingData, custom_provider_website: e.target.value })}
+                                        placeholder="https://company.com"
+                                    />
+                                </div>
+                                <div className="form-group">
+                                    <label>{lang === 'ar' ? 'رابط LinkedIn للجهة' : 'Company LinkedIn Profile'}</label>
+                                    <input
+                                        type="url"
+                                        value={trainingData.custom_provider_linkedin}
+                                        onChange={e => setTrainingData({ ...trainingData, custom_provider_linkedin: e.target.value })}
+                                        placeholder="https://linkedin.com/company/..."
+                                    />
+                                </div>
                             </div>
-                            <div className="form-group">
-                                <label>{lang === 'ar' ? 'نبذة عنك' : 'Bio'}</label>
-                                <textarea value={editBio} onChange={e => setEditBio(e.target.value)} rows={3} placeholder={t('bio_placeholder')} />
-                            </div>
-                            {!isStaff && (
-                                <>
-                                    <div className="form-row">
-                                        <div className="form-group">
-                                            <label>{lang === 'ar' ? 'الكلية' : 'College'}</label>
-                                            <select value={editCollege} onChange={e => { setEditCollege(e.target.value); setEditMajor(''); }}>
-                                                <option value="">{lang === 'ar' ? 'اختر الكلية...' : 'Select college...'}</option>
-                                                {COLLEGES.map(c => <option key={c.key} value={c.key}>{lang === 'ar' ? c.ar : c.en}</option>)}
-                                            </select>
-                                        </div>
-                                        <div className="form-group">
-                                            <label>{lang === 'ar' ? 'السنة' : 'Academic Year'}</label>
-                                            <select value={editYear} onChange={e => setEditYear(e.target.value)}>
-                                                <option value=""> </option>
-                                                {[1, 2, 3, 4, 5].map(y => <option key={y} value={y}>{t(`year_${y}`)}</option>)}
-                                                <option value="grad">{t('graduate')}</option>
-                                            </select>
-                                        </div>
-                                    </div>
-                                    {editCollege === 'other' && (
-                                        <div className="form-group animate-fade-in">
-                                            <label>{lang === 'ar' ? 'اسم الكلية المخصصة' : 'Custom College Name'} <span className="req">*</span></label>
-                                            <input
-                                                type="text"
-                                                value={editCustomCollege}
-                                                onChange={e => setEditCustomCollege(e.target.value)}
-                                                placeholder={lang === 'ar' ? 'اكتب اسم كليتك هنا...' : 'Type your college name here...'}
-                                                required
-                                            />
-                                        </div>
-                                    )}
-                                    <div className="form-row">
-                                        <div className="form-group">
-                                            <label>{lang === 'ar' ? 'التخصص' : 'Major'}</label>
-                                            {editAvailableMajors.length > 0 ? (
-                                                <>
-                                                    <select
-                                                        value={editAvailableMajors.some(m => m.value === editMajor) ? editMajor : (editMajor ? 'other' : '')}
-                                                        onChange={e => {
-                                                            if (e.target.value === 'other') setEditMajor('');
-                                                            else setEditMajor(e.target.value);
-                                                        }}
-                                                    >
-                                                        <option value="">{lang === 'ar' ? 'اختر تخصصك...' : 'Select your major...'}</option>
-                                                        {editAvailableMajors.map(m => (
-                                                            <option key={m.value} value={m.value}>{lang === 'ar' ? m.label_ar : m.label}</option>
-                                                        ))}
-                                                        <option value="other">{lang === 'ar' ? 'أخرى (كتابة يدوية)' : 'Other (Manual entry)'}</option>
-                                                    </select>
+                        )}
 
-                                                    {/* Show text input if "other" is selected or if existing major is not in the list */}
-                                                    {(!editAvailableMajors.some(m => m.value === editMajor) && editMajor !== '') && (
-                                                        <input
-                                                            type="text"
-                                                            style={{ marginTop: '0.5rem' }}
-                                                            placeholder={lang === 'ar' ? 'اكتب تخصصك هنا...' : 'Type your major here...'}
-                                                            value={editMajor}
-                                                            onChange={e => setEditMajor(e.target.value)}
-                                                        />
-                                                    )}
-                                                </>
-                                            ) : (
-                                                <input
-                                                    type="text"
-                                                    value={editMajor}
-                                                    onChange={e => setEditMajor(e.target.value)}
-                                                    placeholder={lang === 'ar' ? 'مثال: علوم حاسب' : 'e.g. Computer Science'}
-                                                />
-                                            )}
-                                        </div>
-                                    </div>
-                                </>
-                            )}
-                        </div>
-                        <div className="modal-footer">
-                            <button className="btn btn-ghost btn-md" onClick={() => setShowEditModal(false)}>{t('cancel')}</button>
-                            <button className="btn btn-primary btn-md" onClick={handleSaveProfile} disabled={saving}>
-                                {saving ? <Loader2 size={16} className="spin" /> : <><Save size={16} /> {t('save')}</>}
+                        <div className="profile-form-footer" style={{ marginTop: '1.25rem' }}>
+                            <button
+                                type="submit"
+                                className="btn btn-primary"
+                                disabled={saving}
+                                style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}
+                            >
+                                {saving ? <Loader2 size={16} className="spin" /> : <Save size={16} />}
+                                <span>{lang === 'ar' ? 'حفظ بيانات التدريب' : 'Save Training Details'}</span>
                             </button>
                         </div>
+                    </form>
+
+                    {/* Verification Document Upload & Status Box */}
+                    <div className="profile-verification-card">
+                        <div className="profile-verification-header">
+                            <FileCheck size={22} className="text-primary" />
+                            <div>
+                                <h4>{lang === 'ar' ? 'وثيقة إثبات التدريب والاعتماد الميداني' : 'Verification Document & Audit Status'}</h4>
+                                <p>{lang === 'ar' ? 'خطاب قبول التدريب أو شهادة إتمام التدريب الصادرة من الجهة المستضيفة (وثيقة واحدة رسمية).' : 'Official acceptance letter or completion certificate (single document per trainee).'}</p>
+                            </div>
+                        </div>
+
+                        {/* CASE 1: Student has an existing uploaded document */}
+                        {trainingData.verification_doc_url && !isReplacingDoc ? (
+                            <div className="profile-current-doc-wrapper">
+                                <div className="profile-current-doc-card">
+                                    <div className="doc-main-details">
+                                        <div className="doc-type-icon">
+                                            <FileText size={28} className="text-primary" />
+                                        </div>
+                                        <div className="doc-meta-info">
+                                            <strong className="doc-title">
+                                                {lang === 'ar' ? 'وثيقة الإثبات المرفوعة' : 'Uploaded Verification Document'}
+                                            </strong>
+                                            <span className="doc-filename">
+                                                {trainingData.verification_doc_url.split('/').pop() || 'verification_document'}
+                                            </span>
+                                            <div className="doc-status-badge-wrap">
+                                                {trainingData.verification_status === 'approved' ? (
+                                                    <span className="badge badge-approved" style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                                                        <CheckCircle2 size={13} />
+                                                        {lang === 'ar' ? 'معتمد ومقبول رسمياً' : 'Approved & Verified'}
+                                                    </span>
+                                                ) : trainingData.verification_status === 'rejected' ? (
+                                                    <span className="badge badge-rejected" style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', background: '#fee2e2', color: '#dc2626' }}>
+                                                        <XCircle size={13} />
+                                                        {lang === 'ar' ? 'مرفوض - يلزم تصحيح الوثيقة' : 'Rejected'}
+                                                    </span>
+                                                ) : (
+                                                    <span className="badge badge-pending" style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', background: '#fef3c7', color: '#d97706' }}>
+                                                        <Clock size={13} />
+                                                        {lang === 'ar' ? 'قيد المراجعة والتدقيق' : 'Pending Review'}
+                                                    </span>
+                                                )}
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div className="doc-actions-buttons">
+                                        <a
+                                            href={trainingData.verification_doc_url}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="btn btn-outline"
+                                            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                                        >
+                                            <Eye size={15} />
+                                            <span>{lang === 'ar' ? 'معاينة / فتح الوثيقة' : 'View / Open Document'}</span>
+                                        </a>
+
+                                        <button
+                                            type="button"
+                                            className="btn btn-secondary"
+                                            onClick={() => {
+                                                setIsReplacingDoc(true);
+                                                setVerifFile(null);
+                                                setUploadError('');
+                                            }}
+                                            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                                        >
+                                            <RefreshCw size={15} />
+                                            <span>{lang === 'ar' ? 'تغيير أو استبدال الوثيقة' : 'Change / Replace File'}</span>
+                                        </button>
+                                    </div>
+                                </div>
+
+                                {/* Rejection Feedback Note if rejected */}
+                                {trainingData.verification_status === 'rejected' && trainingData.verification_feedback && (
+                                    <div className="profile-rejection-box" style={{ marginTop: '0.85rem' }}>
+                                        <strong>{lang === 'ar' ? 'ملاحظة المشرف / سبب الرفض:' : 'Trainer Feedback / Reason:'}</strong>
+                                        <p>{trainingData.verification_feedback}</p>
+                                    </div>
+                                )}
+                            </div>
+                        ) : (
+                            /* CASE 2: Upload new document OR replace existing document */
+                            <div className="profile-upload-form-wrapper">
+                                {trainingData.verification_doc_url && isReplacingDoc && (
+                                    <div className="profile-replace-header">
+                                        <span>{lang === 'ar' ? 'استبدال الوثيقة الحالية بوثيقة جديدة:' : 'Replace current document with a new file:'}</span>
+                                        <button
+                                            type="button"
+                                            className="btn btn-ghost btn-sm"
+                                            onClick={() => {
+                                                setIsReplacingDoc(false);
+                                                setVerifFile(null);
+                                                setUploadError('');
+                                            }}
+                                        >
+                                            {lang === 'ar' ? 'إلغاء التغيير والاحتفاظ بالوثيقة الحالية' : 'Cancel & Keep Current'}
+                                        </button>
+                                    </div>
+                                )}
+
+                                <form onSubmit={handleUploadVerificationDoc} className="profile-doc-upload-box">
+                                    <div className="upload-input-wrap">
+                                        <input
+                                            type="file"
+                                            ref={fileInputRef}
+                                            accept=".pdf,.png,.jpg,.jpeg,.docx"
+                                            onChange={e => setVerifFile(e.target.files[0] || null)}
+                                            id="profile-verif-upload"
+                                        />
+                                        <label htmlFor="profile-verif-upload" className="upload-file-label">
+                                            <Upload size={18} />
+                                            <span>
+                                                {verifFile ? verifFile.name : (lang === 'ar' ? 'اختر ملف الوثيقة (PDF, PNG, JPG, DOCX)' : 'Choose document file (PDF, PNG, JPG, DOCX)')}
+                                            </span>
+                                        </label>
+                                    </div>
+
+                                    <button
+                                        type="submit"
+                                        className="btn btn-primary"
+                                        disabled={!verifFile || uploadingDoc}
+                                        style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}
+                                    >
+                                        {uploadingDoc ? <Loader2 size={16} className="spin" /> : <Upload size={16} />}
+                                        <span>{isReplacingDoc ? (lang === 'ar' ? 'تأكيد استبدال الوثيقة' : 'Confirm & Replace') : (lang === 'ar' ? 'رفع وثيقة الإثبات' : 'Upload Verification Doc')}</span>
+                                    </button>
+                                </form>
+                            </div>
+                        )}
+
+                        {uploadSuccess && (
+                            <div className="profile-alert profile-alert--success" style={{ marginTop: '0.75rem' }}>
+                                <CheckCircle2 size={16} />
+                                <span>{lang === 'ar' ? 'تم حفظ وتحديث وثيقة الإثبات بنجاح!' : 'Verification document updated successfully!'}</span>
+                            </div>
+                        )}
+                        {uploadError && (
+                            <div className="profile-alert profile-alert--error" style={{ marginTop: '0.75rem' }}>
+                                <AlertCircle size={16} />
+                                <span>{uploadError}</span>
+                            </div>
+                        )}
                     </div>
                 </div>
             )}
 
-            {/* Avatar Crop Modal */}
-            {imageToCrop && (
-                <div className="modal-overlay" style={{ zIndex: 9999 }}>
-                    <div className="modal-box" style={{ maxWidth: '400px' }}>
-                        <div className="modal-header">
-                            <h3>{lang === 'ar' ? 'تعديل الصورة' : 'Crop Photo'}</h3>
-                            <button className="modal-close" onClick={() => setImageToCrop(null)}><X size={18} /></button>
+            {/* Tab 2: Personal & Academic Details (STRICTLY UNEDITABLE / READ-ONLY) */}
+            {(!isExternal || activeTab === 'profile') && (
+                <div className="profile-section-card">
+                    <div className="profile-section-header">
+                        <div className="profile-section-title">
+                            <UserCircle size={20} className="text-primary" />
+                            <h3>{lang === 'ar' ? 'البيانات الشخصية والأكاديمية الرسمية' : 'Official Personal & Academic Records'}</h3>
                         </div>
-                        <div className="modal-body" style={{ padding: '1rem' }}>
-                            <div className="crop-container" style={{ position: 'relative', width: '100%', height: 300, background: '#333' }}>
-                                <Cropper
-                                    image={imageToCrop}
-                                    crop={crop}
-                                    zoom={zoom}
-                                    aspect={1}
-                                    cropShape="round"
-                                    showGrid={false}
-                                    onCropChange={setCrop}
-                                    onCropComplete={(cA, cAP) => setCroppedAreaPixels(cAP)}
-                                    onZoomChange={setZoom}
-                                />
-                            </div>
-                            <div className="crop-slider">
-                                <label style={{ fontSize: '0.8rem', color: 'var(--text-2)' }}>Zoom</label>
-                                <input
-                                    type="range"
-                                    value={zoom}
-                                    min={1}
-                                    max={3}
-                                    step={0.1}
-                                    aria-labelledby="Zoom"
-                                    onChange={(e) => setZoom(e.target.value)}
-                                />
-                            </div>
+                        <p className="profile-section-desc">
+                            {lang === 'ar'
+                                ? 'هذه البيانات مستوردة وموثقة رسمياً من واقع سجلات شؤون الطلاب ولا يمكن تعديلها من قبل الطالب.'
+                                : 'These records are officially verified from university student records and cannot be edited.'}
+                        </p>
+                    </div>
+
+                    <div className="profile-info-banner">
+                        <Info size={18} className="text-primary" />
+                        <span>
+                            {lang === 'ar'
+                                ? 'البيانات الأكاديمية والاسم والرقم الجامعي محمية وموثقة عبر إدارة التدريب وشؤون الطلاب بجامعة المنصورة الجديدة.'
+                                : 'Academic identity, student ID, and departmental records are managed institutionally by the University.'}
+                        </span>
+                    </div>
+
+                    <div className="profile-form-grid" style={{ marginTop: '1.25rem' }}>
+                        <div className="form-group">
+                            <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                <Lock size={13} style={{ opacity: 0.6 }} />
+                                <span>{lang === 'ar' ? 'الاسم بالكامل' : 'Full Name'}</span>
+                            </label>
+                            <input
+                                type="text"
+                                value={profileData.full_name}
+                                readOnly
+                                disabled
+                                className="profile-readonly-input"
+                            />
                         </div>
-                        <div className="modal-footer">
-                            <button className="btn btn-ghost btn-sm" onClick={() => setImageToCrop(null)}>{t('cancel')}</button>
-                            <button className="btn btn-primary btn-sm" onClick={confirmCrop} disabled={isCropping}>
-                                {isCropping ? <Loader2 size={16} className="spin" /> : <><Check size={16} /> {t('save')}</>}
-                            </button>
+
+                        <div className="form-group">
+                            <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                <Lock size={13} style={{ opacity: 0.6 }} />
+                                <span>{lang === 'ar' ? 'الرقم الجامعي / الأكاديمي' : 'University Student ID'}</span>
+                            </label>
+                            <input
+                                type="text"
+                                value={profileData.student_id || '—'}
+                                readOnly
+                                disabled
+                                className="profile-readonly-input"
+                            />
+                        </div>
+
+                        <div className="form-group">
+                            <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                <Lock size={13} style={{ opacity: 0.6 }} />
+                                <span>{lang === 'ar' ? 'البريد الإلكتروني المؤسسي' : 'Institutional Email'}</span>
+                            </label>
+                            <input
+                                type="email"
+                                value={profileData.email}
+                                readOnly
+                                disabled
+                                className="profile-readonly-input"
+                            />
+                        </div>
+
+                        <div className="form-group">
+                            <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                <Lock size={13} style={{ opacity: 0.6 }} />
+                                <span>{lang === 'ar' ? 'الكلية / التخصص' : 'Faculty / Major'}</span>
+                            </label>
+                            <input
+                                type="text"
+                                value={profileData.major || '—'}
+                                readOnly
+                                disabled
+                                className="profile-readonly-input"
+                            />
+                        </div>
+
+                        <div className="form-group">
+                            <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                <Lock size={13} style={{ opacity: 0.6 }} />
+                                <span>{lang === 'ar' ? 'القسم الأكاديمي' : 'Academic Department'}</span>
+                            </label>
+                            <input
+                                type="text"
+                                value={profileData.department || '—'}
+                                readOnly
+                                disabled
+                                className="profile-readonly-input"
+                            />
+                        </div>
+
+                        <div className="form-group">
+                            <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                <Lock size={13} style={{ opacity: 0.6 }} />
+                                <span>{lang === 'ar' ? 'الفرقة الدراسية' : 'Academic Year'}</span>
+                            </label>
+                            <input
+                                type="text"
+                                value={
+                                    profileData.academic_year === '1' ? (lang === 'ar' ? 'الفرقة الأولى (Year 1)' : 'Year 1') :
+                                    profileData.academic_year === '2' ? (lang === 'ar' ? 'الفرقة الثانية (Year 2)' : 'Year 2') :
+                                    profileData.academic_year === '3' ? (lang === 'ar' ? 'الفرقة الثالثة (Year 3)' : 'Year 3') :
+                                    profileData.academic_year === '4' ? (lang === 'ar' ? 'الفرقة الرابعة (Year 4)' : 'Year 4') :
+                                    (profileData.academic_year || '—')
+                                }
+                                readOnly
+                                disabled
+                                className="profile-readonly-input"
+                            />
                         </div>
                     </div>
                 </div>
-            )}
-
-            {/* Certificate Modal */}
-            {showCertModal && selectedCertData && (
-                <CertificateModal
-                    isOpen={showCertModal}
-                    onClose={() => setShowCertModal(false)}
-                    studentName={selectedCertData.studentName}
-                    courseTitle={selectedCertData.courseTitle}
-                    issueDate={selectedCertData.issueDate}
-                    certCode={selectedCertData.certCode}
-                    downloadUrl={selectedCertData.downloadUrl}
-                    courseId={selectedCertData.courseId}
-                    traineeId={selectedCertData.traineeId}
-                />
             )}
         </div>
     );

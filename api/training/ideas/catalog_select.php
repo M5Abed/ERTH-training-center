@@ -215,10 +215,10 @@ if (!$trainingIdeaId) {
         $updCatStmt = $db->prepare($sql);
         $updCatStmt->execute($params);
     } else {
-        // Check existing columns
         $tiCols = $db->query("SHOW COLUMNS FROM training_ideas")->fetchAll(PDO::FETCH_COLUMN);
         $hasTitleEn = in_array('title_en', $tiCols, true);
         $hasDescEn  = in_array('description_en', $tiCols, true);
+        $hasUuid    = in_array('uuid', $tiCols, true);
 
         $fields = ['owner_id', 'course_id', 'catalog_project_id', 'title', 'description', 'status', 'feedback', 'reviewed_at'];
         $placeholders = ['?', '?', '?', '?', '?', '?', '?', '?'];
@@ -232,6 +232,11 @@ if (!$trainingIdeaId) {
             $initialFeedback,
             $initialReviewedAt
         ];
+        if ($hasUuid) {
+            $fields[] = 'uuid';
+            $placeholders[] = '?';
+            $params[] = generateUuidV4();
+        }
         if ($hasTitleEn) {
             $fields[] = 'title_en';
             $placeholders[] = '?';

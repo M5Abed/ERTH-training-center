@@ -258,6 +258,7 @@ try {
     $tiCols = $db->query("SHOW COLUMNS FROM training_ideas")->fetchAll(PDO::FETCH_COLUMN);
     $hasTitleEn = in_array('title_en', $tiCols, true);
     $hasDescEn  = in_array('description_en', $tiCols, true);
+    $hasUuid    = in_array('uuid', $tiCols, true);
 
     if ($existingIdeaId) {
         $ideaId = $existingIdeaId;
@@ -298,11 +299,9 @@ try {
         $uStmt = $db->prepare($sql);
         $uStmt->execute($params);
     } else {
-        $newUuid = generateUuidV4();
-        $fields = ['uuid', 'owner_id', 'course_id', 'title', 'description', 'tech_stack', 'problem_statement', 'expected_output', 'proposal_json', 'status'];
-        $placeholders = ['?', '?', '?', '?', '?', '?', '?', '?', '?', '?'];
+        $fields = ['owner_id', 'course_id', 'title', 'description', 'tech_stack', 'problem_statement', 'expected_output', 'proposal_json', 'status'];
+        $placeholders = ['?', '?', '?', '?', '?', '?', '?', '?', '?'];
         $params = [
-            $newUuid,
             $uid,
             $courseId,
             $title,
@@ -313,6 +312,12 @@ try {
             $finalProposalJson,
             $targetStatus,
         ];
+        if ($hasUuid) {
+            $newUuid = generateUuidV4();
+            $fields[] = 'uuid';
+            $placeholders[] = '?';
+            $params[] = $newUuid;
+        }
         if ($hasTitleEn) {
             $fields[] = 'title_en';
             $placeholders[] = '?';

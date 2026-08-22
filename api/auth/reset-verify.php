@@ -42,7 +42,7 @@ if (!$rateCheck['allowed']) {
 }
 
 // ── Look up user ──
-$stmt = db()->prepare("SELECT id, email FROM users WHERE email = ?");
+$stmt = db()->prepare("SELECT id, email FROM users WHERE LOWER(email) = ?");
 $stmt->execute([$email]);
 $user = $stmt->fetch();
 

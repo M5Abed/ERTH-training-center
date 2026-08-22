@@ -38,12 +38,38 @@ try {
 } catch (Throwable $e) {}
 
 $data = body();
-$action = trim($data['action'] ?? 'add'); // 'add', 'invite', 'cancel_invitation', 'respond_invitation', 'remove'
-$ideaId = (int) ($data['idea_id'] ?? 0);
-$invitationId = (int) ($data['invitation_id'] ?? 0);
-$targetUserId = (int) ($data['user_id'] ?? 0);
-$targetIdentifier = trim($data['identifier'] ?? '');
-$decision = strtolower(trim($data['decision'] ?? '')); // 'accept', 'reject'
+$action = trim($data['action'] ?? $_POST['action'] ?? 'add'); // 'add', 'invite', 'cancel_invitation', 'respond_invitation', 'remove'
+$ideaId = resolveIdeaId($data['idea_id'] ?? $_POST['idea_id'] ?? $data['id'] ?? $_POST['id'] ?? $data['training_idea_id'] ?? $_POST['training_idea_id'] ?? 0);
+$invitationId = (int) ($data['invitation_id'] ?? $_POST['invitation_id'] ?? 0);
+$targetUserId = (int) ($data['user_id'] ?? $_POST['user_id'] ?? 0);
+$targetIdentifier = trim($data['identifier'] ?? $_POST['identifier'] ?? '');
+$decision = strtolower(trim($data['decision'] ?? $_POST['decision'] ?? '')); // 'accept', 'reject'
+
+// Fallback: derive idea_id from invitation if available
+if (!$ideaId && $invitationId) {
+    try {
+        $invIdeaStmt = $db->prepare("SELECT idea_id FROM training_idea_invitations WHERE id = ?");
+        $invIdeaStmt->execute([$invitationId]);
+        $ideaId = (int) $invIdeaStmt->fetchColumn();
+    } catch (Throwable $e) {}
+}
+
+// Fallback: derive idea_id from current user's enrolled course if course_id is provided
+if (!$ideaId && !empty($data['course_id'])) {
+    try {
+        $cId = resolveCourseId($data['course_id'] ?? 0);
+        if ($cId) {
+            $findIdea = $db->prepare("
+                SELECT ti.id FROM training_ideas ti 
+                WHERE (ti.owner_id = ? OR EXISTS (SELECT 1 FROM training_idea_members tim WHERE tim.idea_id = ti.id AND tim.user_id = ?)) 
+                  AND ti.course_id = ? AND ti.status != 'rejected' 
+                ORDER BY ti.id DESC LIMIT 1
+            ");
+            $findIdea->execute([$uid, $uid, $cId]);
+            $ideaId = (int) $findIdea->fetchColumn();
+        }
+    } catch (Throwable $e) {}
+}
 
 // ── 1. Handle Respond to Invitation (Invitee accepts or rejects) ───────────────
 if ($action === 'respond_invitation') {

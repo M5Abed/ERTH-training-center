@@ -69,6 +69,15 @@ function createMailer(): PHPMailer
     $mail->Port = $smtpPort;
     $mail->CharSet = 'UTF-8';
 
+    // ── SMTPOptions to prevent SSL certificate handshake errors on Hostinger/cPanel ──
+    $mail->SMTPOptions = [
+        'ssl' => [
+            'verify_peer' => false,
+            'verify_peer_name' => false,
+            'allow_self_signed' => true
+        ]
+    ];
+
     // ── Sender Info ──
     $mail->setFrom($smtpFrom, $smtpName);
     $mail->addReplyTo($smtpFrom, $smtpName);
@@ -107,19 +116,39 @@ function sendOtpEmail(string $recipientEmail, string $recipientName, string $otp
     if (class_exists('PHPMailer\\PHPMailer\\PHPMailer')) {
         try {
             $mail = createMailer();
-            $mail->addAddress($recipientEmail, $recipientName);
+            $mail->addAddress($recipientEmail, $recipientName ?: 'Student');
             $mail->isHTML(true);
-            $mail->Subject = "Your Verification Code: $otpCode";
-            $mail->Body = buildOtpEmailTemplate($otpCode, $recipientName);
-            $mail->AltBody = buildOtpEmailPlainText($otpCode, $recipientName);
-            return $mail->send();
+            $mail->Subject = "Your Verification Code: $otpCode — ERTH Training Center";
+            $mail->Body = buildOtpEmailTemplate($otpCode, $recipientName ?: 'Student');
+            $mail->AltBody = buildOtpEmailPlainText($otpCode, $recipientName ?: 'Student');
+            if ($mail->send()) {
+                return true;
+            }
         } catch (\Throwable $e) {
-            error_log("PHPMailer exception for {$recipientEmail}: " . $e->getMessage());
+            error_log("PHPMailer primary attempt failed for {$recipientEmail}: " . $e->getMessage());
+        }
+
+        // Retry with alternate port (587 STARTTLS vs 465 SMTPS)
+        try {
+            $mail = createMailer();
+            $altPort = ($mail->Port === 465) ? 587 : 465;
+            $mail->Port = $altPort;
+            $mail->SMTPSecure = ($altPort === 465) ? PHPMailer::ENCRYPTION_SMTPS : PHPMailer::ENCRYPTION_STARTTLS;
+            $mail->addAddress($recipientEmail, $recipientName ?: 'Student');
+            $mail->isHTML(true);
+            $mail->Subject = "Your Verification Code: $otpCode — ERTH Training Center";
+            $mail->Body = buildOtpEmailTemplate($otpCode, $recipientName ?: 'Student');
+            $mail->AltBody = buildOtpEmailPlainText($otpCode, $recipientName ?: 'Student');
+            if ($mail->send()) {
+                return true;
+            }
+        } catch (\Throwable $e2) {
+            error_log("PHPMailer fallback attempt failed for {$recipientEmail}: " . $e2->getMessage());
         }
     }
 
     // Native PHP mail() fallback
-    $smtpFrom = defined('SMTP_FROM_EMAIL') ? SMTP_FROM_EMAIL : 'noreply@erth.dev';
+    $smtpFrom = defined('SMTP_FROM_EMAIL') ? SMTP_FROM_EMAIL : (defined('SMTP_USER') ? SMTP_USER : 'info@erth.dev');
     $smtpName = defined('SMTP_FROM_NAME') ? SMTP_FROM_NAME : 'ERTH Training Center';
     $headers = "MIME-Version: 1.0\r\n";
     $headers .= "Content-Type: text/html; charset=UTF-8\r\n";
@@ -127,8 +156,8 @@ function sendOtpEmail(string $recipientEmail, string $recipientName, string $otp
     $headers .= "Reply-To: {$smtpFrom}\r\n";
     $headers .= "X-Mailer: PHP/" . phpversion();
 
-    $subject = "Your Verification Code: $otpCode";
-    $body = buildOtpEmailTemplate($otpCode, $recipientName);
+    $subject = "Your Verification Code: $otpCode — ERTH Training Center";
+    $body = buildOtpEmailTemplate($otpCode, $recipientName ?: 'Student');
 
     return @mail($recipientEmail, $subject, $body, $headers);
 }

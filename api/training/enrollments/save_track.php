@@ -73,27 +73,25 @@ try {
         }
     }
 
-    // 3. Find or create a matching topic in training_topics for this course
+    // 3. Find if an existing topic/track was already created by admin/trainer for this course
     $topicId = null;
     if ($courseId > 0) {
         $tStmt = $db->prepare("SELECT id FROM training_topics WHERE course_id = ? AND LOWER(title) = LOWER(?) LIMIT 1");
         $tStmt->execute([$courseId, $trackName]);
-        $topicId = $tStmt->fetchColumn();
-
-        if (!$topicId) {
-            $ordStmt = $db->prepare("SELECT COALESCE(MAX(order_index), 0) + 1 FROM training_topics WHERE course_id = ?");
-            $ordStmt->execute([$courseId]);
-            $nextOrder = (int)$ordStmt->fetchColumn();
-
-            $insTopic = $db->prepare("INSERT INTO training_topics (course_id, provider_id, title, order_index, created_at) VALUES (?, ?, ?, ?, NOW())");
-            $insTopic->execute([$courseId, $providerId, $trackName, $nextOrder]);
-            $topicId = (int)$db->lastInsertId();
+        $foundTopicId = $tStmt->fetchColumn();
+        if ($foundTopicId) {
+            $topicId = (int) $foundTopicId;
         }
     }
 
     // 4. Update user profile
-    $updUser = $db->prepare("UPDATE users SET final_track = ? WHERE id = ?");
-    $updUser->execute([$trackName, $targetTraineeId]);
+    if (!empty($trainingStartDate)) {
+        $updUser = $db->prepare("UPDATE users SET final_track = ?, training_start_date = ? WHERE id = ?");
+        $updUser->execute([$trackName, $trainingStartDate, $targetTraineeId]);
+    } else {
+        $updUser = $db->prepare("UPDATE users SET final_track = ? WHERE id = ?");
+        $updUser->execute([$trackName, $targetTraineeId]);
+    }
 
     // 5. Update trainee_enrollments
     if ($courseId > 0) {

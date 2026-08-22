@@ -2056,18 +2056,37 @@ export default function TrainingCourseDetail({ courseIdOverride }) {
                                                     </div>
                                                 </td>
                                                 <td>
-                                                    <strong>{req.custom_provider_name || 'Custom Company'}</strong>
-                                                    <div style={{ display: 'flex', gap: '6px', marginTop: '2px' }}>
-                                                        {req.custom_provider_website && (
-                                                            <a href={req.custom_provider_website} target="_blank" rel="noopener noreferrer" className="provider-link" style={{ fontSize: '0.74rem' }}>
-                                                                <Globe size={11} /> {lang === 'ar' ? 'موقع' : 'Web'}
-                                                            </a>
+                                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                                                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                                            <strong>{req.provider_name || req.custom_provider_name || 'External Training Provider'}</strong>
+                                                            {Boolean(req.provider_is_contracted) && (
+                                                                <span style={{ fontSize: '0.68rem', fontWeight: 700, padding: '1px 6px', borderRadius: '4px', background: 'rgba(5, 150, 105, 0.1)', color: '#059669', border: '1px solid rgba(5, 150, 105, 0.25)' }}>
+                                                                    {lang === 'ar' ? 'جهة معتمدة' : 'Partner'}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                        {req.final_track && (
+                                                            <span style={{ fontSize: '0.76rem', color: '#2563eb', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                                                <Sparkles size={11} /> {req.final_track}
+                                                            </span>
                                                         )}
-                                                        {req.custom_provider_linkedin && (
-                                                            <a href={req.custom_provider_linkedin} target="_blank" rel="noopener noreferrer" className="provider-link" style={{ fontSize: '0.74rem' }}>
-                                                                <Linkedin size={11} /> LinkedIn
-                                                            </a>
+                                                        {req.training_start_date && (
+                                                            <span style={{ fontSize: '0.73rem', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                                                <Calendar size={10} /> {lang === 'ar' ? `بدء التدريب: ${req.training_start_date}` : `Started: ${req.training_start_date}`}
+                                                            </span>
                                                         )}
+                                                        <div style={{ display: 'flex', gap: '6px', marginTop: '2px' }}>
+                                                            {req.custom_provider_website && (
+                                                                <a href={req.custom_provider_website} target="_blank" rel="noopener noreferrer" className="provider-link" style={{ fontSize: '0.74rem' }}>
+                                                                    <Globe size={11} /> {lang === 'ar' ? 'موقع' : 'Web'}
+                                                                </a>
+                                                            )}
+                                                            {req.custom_provider_linkedin && (
+                                                                <a href={req.custom_provider_linkedin} target="_blank" rel="noopener noreferrer" className="provider-link" style={{ fontSize: '0.74rem' }}>
+                                                                    <Linkedin size={11} /> LinkedIn
+                                                                </a>
+                                                            )}
+                                                        </div>
                                                     </div>
                                                 </td>
                                                 <td>
@@ -2626,10 +2645,15 @@ export default function TrainingCourseDetail({ courseIdOverride }) {
                                             {isExternalCourse && (
                                                 <th 
                                                     onClick={() => handleTraineeSort('training_start_date')} 
-                                                    style={{ minWidth: '150px', whiteSpace: 'nowrap', cursor: 'pointer', userSelect: 'none' }}
+                                                    style={{ minWidth: '140px', whiteSpace: 'nowrap', cursor: 'pointer', userSelect: 'none' }}
                                                     title={lang === 'ar' ? 'ترتيب حسب تاريخ بداية التدريب' : 'Sort by Start Date'}
                                                 >
                                                     {lang === 'ar' ? 'تاريخ بداية التدريب' : 'Start Date'} {renderSortIcon('training_start_date')}
+                                                </th>
+                                            )}
+                                            {isExternalCourse && (
+                                                <th style={{ minWidth: '130px', whiteSpace: 'nowrap' }}>
+                                                    {lang === 'ar' ? 'وثيقة التدريب' : 'Verification Doc'}
                                                 </th>
                                             )}
                                             <th 
@@ -2667,6 +2691,39 @@ export default function TrainingCourseDetail({ courseIdOverride }) {
                                                                 </span>
                                                             ) : (
                                                                 <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>—</span>
+                                                            )}
+                                                        </td>
+                                                    )}
+                                                    {isExternalCourse && (
+                                                        <td style={{ whiteSpace: 'nowrap' }}>
+                                                            {tr.verification_doc_url ? (
+                                                                <a
+                                                                    href={tr.verification_doc_url}
+                                                                    target="_blank"
+                                                                    rel="noopener noreferrer"
+                                                                    className="btn btn-outline btn-sm"
+                                                                    style={{
+                                                                        padding: '2px 8px',
+                                                                        fontSize: '0.74rem',
+                                                                        display: 'inline-flex',
+                                                                        alignItems: 'center',
+                                                                        gap: '4px',
+                                                                        color: '#059669',
+                                                                        borderColor: 'rgba(5, 150, 105, 0.3)',
+                                                                        background: 'rgba(5, 150, 105, 0.05)',
+                                                                        fontWeight: 600,
+                                                                        textDecoration: 'none'
+                                                                    }}
+                                                                    title={lang === 'ar' ? 'معاينة الوثيقة المرفوعة' : 'View Uploaded Document'}
+                                                                >
+                                                                    <FileCheck size={12} />
+                                                                    <span>{lang === 'ar' ? 'معاينة' : 'View'}</span>
+                                                                    <ExternalLink size={10} />
+                                                                </a>
+                                                            ) : (
+                                                                <span style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>
+                                                                    {lang === 'ar' ? 'لم ترفع' : 'None'}
+                                                                </span>
                                                             )}
                                                         </td>
                                                     )}

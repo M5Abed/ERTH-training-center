@@ -30,12 +30,6 @@ export default function Sidebar({ open, onClose }) {
     const hasSpecial = /[^A-Za-z0-9]/.test(newPassword);
     const isPasswordValid = hasLength && hasUpper && hasLower && hasNumber && hasSpecial;
 
-    // Delete account modal
-    const [showDeleteModal, setShowDeleteModal] = useState(false);
-    const [isDeletingAccount, setIsDeletingAccount] = useState(false);
-    const [deletePassword, setDeletePassword] = useState('');
-    const [deleteError, setDeleteError] = useState('');
-
     useEffect(() => {
         if (user) {
             getNotifications().then(n => {
@@ -150,15 +144,18 @@ export default function Sidebar({ open, onClose }) {
                                     <div className="sidebar-user-dropdown-floating">
                                         <button className="btn btn-ghost btn-sm" style={{ width: '100%', justifyContent: 'flex-start' }} onClick={() => {
                                             setUserMenuOpen(false);
+                                            navigate('/profile');
+                                            if (onClose) onClose();
+                                        }}>
+                                            <UserCircle size={16} style={{ marginInlineEnd: '8px' }} />
+                                            {lang === 'ar' ? 'الملف الشخصي وإعدادات التدريب' : 'Profile & Training'}
+                                        </button>
+                                        <button className="btn btn-ghost btn-sm" style={{ width: '100%', justifyContent: 'flex-start' }} onClick={() => {
+                                            setUserMenuOpen(false);
                                             setShowPasswordModal(true);
                                         }}>
+                                            <Shield size={16} style={{ marginInlineEnd: '8px' }} />
                                             {lang === 'ar' ? 'تغيير كلمة المرور' : 'Change Password'}
-                                        </button>
-                                        <button className="btn btn-ghost btn-sm" style={{ width: '100%', justifyContent: 'flex-start', color: 'var(--rose)' }} onClick={() => {
-                                            setUserMenuOpen(false);
-                                            setShowDeleteModal(true);
-                                        }}>
-                                            {lang === 'ar' ? 'حذف الحساب' : 'Delete Account'}
                                         </button>
                                         <div style={{ height: '1px', background: 'var(--border)', margin: '4px 0' }} />
                                         <button className="btn btn-ghost btn-sm" style={{ width: '100%', justifyContent: 'flex-start' }} onClick={() => {
@@ -259,81 +256,6 @@ export default function Sidebar({ open, onClose }) {
                                 }
                             }}>
                                 {isChangingPassword ? <Loader2 size={16} className="spin" /> : <><Save size={16} /> {t('save')}</>}
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
-
-            {/* Delete Account Modal */}
-            {showDeleteModal && (
-                <div className="modal-overlay" onClick={e => { if (e.target === e.currentTarget) setShowDeleteModal(false); }}>
-                    <div className="modal-box modal-box--sm" style={{ zIndex: 1000 }}>
-                        <div className="modal-header">
-                            <h3 style={{ color: 'var(--rose)' }}>{lang === 'ar' ? 'حذف الحساب' : 'Delete Account'}</h3>
-                            <button className="modal-close" onClick={() => setShowDeleteModal(false)}><X size={18} /></button>
-                        </div>
-                        <div className="modal-body">
-                            <p style={{ fontSize: '0.875rem', color: 'var(--text-2)', lineHeight: 1.5, marginBottom: '1rem' }}>
-                                {lang === 'ar'
-                                    ? 'هل أنت متأكد من حذف الحساب نهائياً؟ لا يمكن التراجع عن هذا الإجراء وسيتم حذف جميع بياناتك ومشاريعك. يرجى إدخال كلمة المرور للتأكيد.'
-                                    : 'Are you sure you want to permanently delete your account? This action cannot be undone and all your data and projects will be removed. Please enter your password to confirm.'}
-                            </p>
-                            
-                            <div className="form-group" style={{ marginBottom: '1rem' }}>
-                                <label style={{ fontSize: '0.875rem', fontWeight: 500, display: 'block', marginBottom: '0.5rem' }}>
-                                    {lang === 'ar' ? 'كلمة المرور الحالية' : 'Current Password'}
-                                </label>
-                                <input 
-                                    type="password" 
-                                    className="form-control" 
-                                    placeholder={lang === 'ar' ? 'أدخل كلمة المرور لتأكيد الحذف' : 'Enter password to confirm'}
-                                    value={deletePassword}
-                                    onChange={e => setDeletePassword(e.target.value)}
-                                    style={{ width: '100%', padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--bg-1)', color: 'var(--text-1)' }}
-                                />
-                            </div>
-                            
-                            {deleteError && (
-                                <div style={{ padding: '0.75rem', background: 'rgba(239,68,68,0.1)', color: 'var(--rose)', borderRadius: '6px', fontSize: '0.875rem', marginBottom: '1rem' }}>
-                                    {deleteError}
-                                </div>
-                            )}
-                        </div>
-                        <div className="modal-footer">
-                            <button className="btn btn-ghost btn-md" disabled={isDeletingAccount} onClick={() => {
-                                setShowDeleteModal(false);
-                                setDeletePassword('');
-                                setDeleteError('');
-                            }}>{t('cancel')}</button>
-                            <button
-                                className="btn btn-md"
-                                style={{ background: 'var(--rose)', color: 'white' }}
-                                disabled={isDeletingAccount || !deletePassword}
-                                onClick={async () => {
-                                    setDeleteError('');
-                                    setIsDeletingAccount(true);
-                                    try {
-                                        const res = await fetch('/api/auth/delete-account.php', { 
-                                            method: 'POST',
-                                            credentials: 'include',
-                                            headers: { 'Content-Type': 'application/json' },
-                                            body: JSON.stringify({ password: deletePassword })
-                                        });
-                                        const data = await res.json();
-                                        if (res.ok && data.success) {
-                                            handleLogout();
-                                        } else {
-                                            setDeleteError(data.error || (lang === 'ar' ? 'حدث خطأ أثناء حذف الحساب' : 'Error deleting account.'));
-                                            setIsDeletingAccount(false);
-                                        }
-                                    } catch (e) {
-                                        setDeleteError(lang === 'ar' ? 'حدث خطأ أثناء الاتصال بالخادم' : 'Error connecting to server.');
-                                        setIsDeletingAccount(false);
-                                    }
-                                }}
-                            >
-                                {isDeletingAccount ? <Loader2 size={16} className="spin" /> : (lang === 'ar' ? 'تأكيد الحذف' : 'Confirm Delete')}
                             </button>
                         </div>
                     </div>

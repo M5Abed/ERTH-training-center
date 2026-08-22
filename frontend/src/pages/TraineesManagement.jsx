@@ -231,7 +231,9 @@ export default function TraineesManagement() {
                             ...t,
                             full_name: editForm.full_name,
                             student_id: editForm.student_id,
-                            email: editForm.email
+                            email: editForm.email,
+                            final_track: editForm.final_track,
+                            training_start_date: editForm.training_start_date
                         };
                     }
                     return t;
@@ -430,7 +432,7 @@ export default function TraineesManagement() {
                                             </div>
                                         </td>
                                         <td>
-                                            {t.final_track || t.provider_name ? (
+                                            {t.final_track || t.provider_name || t.training_start_date || t.verification_doc_url ? (
                                                 <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
                                                     {t.final_track && (
                                                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '0.78rem', fontWeight: 600, color: '#2563eb', background: 'rgba(37, 99, 235, 0.08)', padding: '2px 7px', borderRadius: '6px' }}>
@@ -448,9 +450,33 @@ export default function TraineesManagement() {
                                                         </span>
                                                     )}
                                                     {t.training_start_date && (
-                                                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '0.73rem', color: 'var(--text-muted)' }}>
-                                                            <Calendar size={10} /> {lang === 'ar' ? `بدأ: ${t.training_start_date}` : `Started: ${t.training_start_date}`}
+                                                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '0.74rem', color: 'var(--text-2)', background: 'var(--bg-2)', border: '1px solid var(--border)', padding: '2px 6px', borderRadius: '5px', width: 'fit-content' }}>
+                                                            <Calendar size={11} style={{ color: '#f59e0b' }} /> {lang === 'ar' ? `بدء التدريب: ${t.training_start_date}` : `Started: ${t.training_start_date}`}
                                                         </span>
+                                                    )}
+                                                    {t.verification_doc_url && (
+                                                        <a
+                                                            href={t.verification_doc_url}
+                                                            target="_blank"
+                                                            rel="noopener noreferrer"
+                                                            style={{
+                                                                display: 'inline-flex',
+                                                                alignItems: 'center',
+                                                                gap: '4px',
+                                                                fontSize: '0.74rem',
+                                                                color: '#059669',
+                                                                background: 'rgba(16, 185, 129, 0.08)',
+                                                                border: '1px solid rgba(16, 185, 129, 0.2)',
+                                                                padding: '2px 6px',
+                                                                borderRadius: '5px',
+                                                                width: 'fit-content',
+                                                                textDecoration: 'none',
+                                                                fontWeight: 600
+                                                            }}
+                                                            title={lang === 'ar' ? 'عرض وثيقة إثبات التدريب' : 'View Verification Document'}
+                                                        >
+                                                            <FileCheck size={11} /> {lang === 'ar' ? 'الوثيقة المرفوعة' : 'Verification Doc'} <ExternalLink size={9} />
+                                                        </a>
                                                     )}
                                                 </div>
                                             ) : (
@@ -694,6 +720,30 @@ export default function TraineesManagement() {
                                     onChange={e => setEditForm({ ...editForm, training_start_date: e.target.value })}
                                 />
                             </div>
+
+                            {editingTrainee?.verification_doc_url && (
+                                <div className="form-group" style={{ background: 'rgba(16, 185, 129, 0.05)', padding: '10px 14px', borderRadius: '8px', border: '1px solid rgba(16, 185, 129, 0.2)' }}>
+                                    <label style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#065f46', fontWeight: 600, marginBottom: '6px' }}>
+                                        <FileCheck size={15} style={{ color: '#059669' }} />
+                                        {lang === 'ar' ? 'وثيقة التدريب الميداني المرفوعة' : 'Uploaded Verification Document'}
+                                    </label>
+                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+                                        <span style={{ fontSize: '0.8rem', color: 'var(--text-2)' }}>
+                                            {lang === 'ar' ? 'الحالة:' : 'Status:'} <strong>{editingTrainee.verification_status || 'pending'}</strong>
+                                        </span>
+                                        <a
+                                            href={editingTrainee.verification_doc_url}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="btn btn-sm btn-outline"
+                                            style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', padding: '3px 10px', fontSize: '0.8rem', textDecoration: 'none' }}
+                                        >
+                                            <ExternalLink size={12} />
+                                            <span>{lang === 'ar' ? 'معاينة / فتح الوثيقة' : 'View / Open Document'}</span>
+                                        </a>
+                                    </div>
+                                </div>
+                            )}
 
                             <div className="form-group">
                                 <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>

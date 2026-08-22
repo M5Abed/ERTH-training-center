@@ -22,8 +22,43 @@ $customName = trim($_POST['custom_provider_name'] ?? '');
 $customWebsite = trim($_POST['custom_provider_website'] ?? '');
 $customLinkedin = trim($_POST['custom_provider_linkedin'] ?? '');
 
+$db = db();
+
+// Auto-resolve courseId if missing (e.g. uploaded from profile page)
 if (!$courseId) {
-    respondError('Course ID is required', 400);
+    $findCourse = $db->prepare("
+        SELECT te.course_id 
+        FROM trainee_enrollments te
+        JOIN training_courses c ON c.id = te.course_id
+        WHERE te.trainee_id = ? AND (te.training_type = 'external' OR c.course_type = 'external' OR c.course_type = 'both')
+        ORDER BY te.id DESC
+        LIMIT 1
+    ");
+    $findCourse->execute([$traineeId]);
+    $courseId = (int)$findCourse->fetchColumn();
+}
+if (!$courseId) {
+    $findCourse = $db->prepare("SELECT course_id FROM trainee_enrollments WHERE trainee_id = ? ORDER BY id DESC LIMIT 1");
+    $findCourse->execute([$traineeId]);
+    $courseId = (int)$findCourse->fetchColumn();
+}
+if (!$courseId) {
+    $defCourse = $db->query("
+        SELECT id FROM training_courses 
+        WHERE course_type IN ('external', 'both') 
+        ORDER BY is_active DESC, id DESC 
+        LIMIT 1
+    ")->fetchColumn();
+    if (!$defCourse) {
+        $defCourse = $db->query("SELECT id FROM training_courses ORDER BY id ASC LIMIT 1")->fetchColumn();
+    }
+    if ($defCourse) {
+        $courseId = (int)$defCourse;
+    }
+}
+
+if (!$courseId) {
+    respondError('Course ID could not be determined. Please enroll in a training course first.', 400);
 }
 
 if (empty($_FILES['verification_file'])) {
@@ -46,15 +81,17 @@ if (!in_array($ext, $allowed, true)) {
     respondError('Invalid file format. Allowed types: PDF, PNG, JPG, DOCX', 400);
 }
 
-$db = db();
-
 try {
-    // 1. Verify enrollment exists
+    // 1. Verify enrollment exists or auto-create it
     $stmt = $db->prepare("SELECT id, training_type, provider_id, custom_provider_name FROM trainee_enrollments WHERE trainee_id = ? AND course_id = ?");
     $stmt->execute([$traineeId, $courseId]);
     $enrollment = $stmt->fetch();
     if (!$enrollment) {
-        respondError('Trainee is not enrolled in this course', 404);
+        $ins = $db->prepare("
+            INSERT INTO trainee_enrollments (trainee_id, course_id, training_type, verification_status, enrolled_at)
+            VALUES (?, ?, 'external', 'pending', NOW())
+        ");
+        $ins->execute([$traineeId, $courseId]);
     }
 
     // 2. Prepare upload directory
@@ -72,7 +109,12 @@ try {
 
     $publicUrl = '/uploads/verification/' . $safeName;
 
-    // 3. Update enrollment record
+    // 3. Update users table and enrollment records
+    try {
+        $db->prepare("UPDATE users SET verification_doc_url = ?, verification_status = 'pending', verification_feedback = NULL WHERE id = ?")
+           ->execute([$publicUrl, $traineeId]);
+    } catch (Throwable $ue) {}
+
     $upd = $db->prepare("
         UPDATE trainee_enrollments
         SET training_type = 'external',
@@ -94,6 +136,12 @@ try {
         $traineeId,
         $courseId
     ]);
+
+    // Also update any other enrollments for this trainee so all course tables reflect the document
+    try {
+        $db->prepare("UPDATE trainee_enrollments SET verification_doc_url = ?, verification_status = 'pending' WHERE trainee_id = ?")
+           ->execute([$publicUrl, $traineeId]);
+    } catch (Throwable $te) {}
 
     // 4. Send notification to Admins
     try {

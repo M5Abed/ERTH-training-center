@@ -261,6 +261,7 @@ export default function TraineeProjects({ courseIdOverride, isEmbedded = false }
     const [submissionTab, setSubmissionTab] = useState('catalog'); // 'catalog' | 'custom'
     const [selectedProposalData, setSelectedProposalData] = useState(null);
     const [selectingCatalog, setSelectingCatalog] = useState(false);
+    const [pendingAutoApproveProject, setPendingAutoApproveProject] = useState(null);
     const [catalogError, setCatalogError] = useState('');
     const [showProposalDoc, setShowProposalDoc] = useState(false);
     const [createdIdeaId, setCreatedIdeaId] = useState(null);
@@ -646,7 +647,11 @@ export default function TraineeProjects({ courseIdOverride, isEmbedded = false }
 
     // ── TEAM MANAGEMENT & INVITATIONS HANDLERS ───────────────────────────────
     const handleInviteTeamMember = async (userId) => {
-        if (!activeProject?.id || !userId) return;
+        const projId = activeProject?.id || activeProject?.idea_id;
+        if (!projId || !userId) {
+            setTeamActionError(lang === 'ar' ? 'معرّف المشروع غير متوفر' : 'Project Idea ID is required');
+            return;
+        }
         setInvitingMember(true);
         setTeamActionError('');
         setTeamActionSuccess('');
@@ -656,7 +661,8 @@ export default function TraineeProjects({ courseIdOverride, isEmbedded = false }
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    idea_id: activeProject.id,
+                    idea_id: projId,
+                    course_id: activeProject?.course_id,
                     action: 'invite',
                     user_id: userId
                 }),
@@ -671,7 +677,7 @@ export default function TraineeProjects({ courseIdOverride, isEmbedded = false }
                     team_members: data.team_members,
                     pending_invitations: data.pending_invitations 
                 } : null);
-                setProjects(prev => prev.map(p => p.id === activeProject.id ? { 
+                setProjects(prev => prev.map(p => p.id === projId ? { 
                     ...p, 
                     team_members: data.team_members,
                     pending_invitations: data.pending_invitations 
@@ -691,7 +697,8 @@ export default function TraineeProjects({ courseIdOverride, isEmbedded = false }
     };
 
     const handleCancelInvitation = async (invitationId) => {
-        if (!activeProject?.id || !invitationId) return;
+        const projId = activeProject?.id || activeProject?.idea_id;
+        if (!invitationId) return;
         const ok = await confirm({
             title: lang === 'ar' ? 'إلغاء الدعوة' : 'Cancel Invitation',
             message: lang === 'ar' ? 'هل أنت متأكد من إلغاء هذه الدعوة؟' : 'Are you sure you want to cancel this invitation?',
@@ -709,7 +716,8 @@ export default function TraineeProjects({ courseIdOverride, isEmbedded = false }
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    idea_id: activeProject.id,
+                    idea_id: projId,
+                    course_id: activeProject?.course_id,
                     action: 'cancel_invitation',
                     invitation_id: invitationId
                 }),
@@ -724,7 +732,7 @@ export default function TraineeProjects({ courseIdOverride, isEmbedded = false }
                     team_members: data.team_members,
                     pending_invitations: data.pending_invitations 
                 } : null);
-                setProjects(prev => prev.map(p => p.id === activeProject.id ? { 
+                setProjects(prev => prev.map(p => p.id === projId ? { 
                     ...p, 
                     team_members: data.team_members,
                     pending_invitations: data.pending_invitations 
@@ -774,7 +782,8 @@ export default function TraineeProjects({ courseIdOverride, isEmbedded = false }
     };
 
     const handleRemoveTeamMember = async (userId) => {
-        if (!activeProject?.id || !userId) return;
+        const projId = activeProject?.id || activeProject?.idea_id;
+        if (!userId) return;
         const ok = await confirm({
             title: lang === 'ar' ? 'إزالة عضو' : 'Remove Team Member',
             message: lang === 'ar' ? 'هل أنت متأكد من إزالة هذا العضو من الفريق؟' : 'Are you sure you want to remove this member from the team?',
@@ -792,7 +801,8 @@ export default function TraineeProjects({ courseIdOverride, isEmbedded = false }
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    idea_id: activeProject.id,
+                    idea_id: projId,
+                    course_id: activeProject?.course_id,
                     action: 'remove',
                     user_id: userId
                 }),
@@ -807,7 +817,7 @@ export default function TraineeProjects({ courseIdOverride, isEmbedded = false }
                     team_members: data.team_members,
                     pending_invitations: data.pending_invitations 
                 } : null);
-                setProjects(prev => prev.map(p => p.id === activeProject.id ? { 
+                setProjects(prev => prev.map(p => p.id === projId ? { 
                     ...p, 
                     team_members: data.team_members,
                     pending_invitations: data.pending_invitations 
@@ -1085,7 +1095,9 @@ export default function TraineeProjects({ courseIdOverride, isEmbedded = false }
         }
     }, [searchParams]);
 
-    const handleSelectCatalogIdea = async (catProject) => {
+    // ── Prompt Auto-Approval Confirmation for Catalog Projects ───────────
+    const handlePromptCatalogSelection = (catProject) => {
+        if (!catProject) return;
         if (catProject.is_taken && !catProject.taken_by_me) {
             setError(lang === 'ar'
                 ? 'هذا المشروع محجوز بالفعل. لا يمكن لفريقين اختيار نفس الفكرة.'
@@ -1096,6 +1108,27 @@ export default function TraineeProjects({ courseIdOverride, isEmbedded = false }
         const targetCourseId = submitCourseId || activeProject?.course_id || (defaultList.length > 0 ? defaultList[0].id : null);
         if (!targetCourseId) {
             setError(lang === 'ar' ? 'يرجى اختيار الدورة التدريبية أولاً من الأعلى' : 'Please select a course first from above');
+            return;
+        }
+        setError('');
+        // Open the confirmation window
+        setPendingAutoApproveProject(catProject);
+    };
+
+    const handleCancelCatalogSelection = () => {
+        if (!selectingCatalog) {
+            setPendingAutoApproveProject(null);
+        }
+    };
+
+    const handleConfirmCatalogSelection = async () => {
+        if (!pendingAutoApproveProject) return;
+        const catProject = pendingAutoApproveProject;
+        const defaultList = isEvaluator ? (allActiveCourses.length > 0 ? allActiveCourses : courses) : courses;
+        const targetCourseId = submitCourseId || activeProject?.course_id || (defaultList.length > 0 ? defaultList[0].id : null);
+        if (!targetCourseId) {
+            setError(lang === 'ar' ? 'يرجى اختيار الدورة التدريبية أولاً من الأعلى' : 'Please select a course first from above');
+            setPendingAutoApproveProject(null);
             return;
         }
         setSelectingCatalog(true);
@@ -1120,6 +1153,7 @@ export default function TraineeProjects({ courseIdOverride, isEmbedded = false }
                 setSubmitTitleEn(catProject.title);
                 setSubmitDescEn(data.proposal?.sections?.[0]?.content || catProject.title);
                 setSubmitTechStack(catProject.skills || '');
+                setPendingAutoApproveProject(null);
                 setShowSubmitModal(false);
                 await fetchProjects(ideaId);
                 setSimulationState({
@@ -1139,13 +1173,17 @@ export default function TraineeProjects({ courseIdOverride, isEmbedded = false }
                 }, 2400);
             } else {
                 setError(data.error || (lang === 'ar' ? 'فشل اختيار فكرة المشروع من الكتالوج' : 'Failed to select catalog idea'));
+                setPendingAutoApproveProject(null);
             }
         } catch (e) {
             setError(e?.message || (lang === 'ar' ? 'حدث خطأ في الاتصال بخدمة الكتالوج' : 'Error connecting to catalog service'));
+            setPendingAutoApproveProject(null);
         } finally {
             setSelectingCatalog(false);
         }
     };
+
+    const handleSelectCatalogIdea = handlePromptCatalogSelection;
 
     const handleApplyTrackSuggestion = (sug) => {
         const titleText = lang === 'ar' ? (sug.titleAr || sug.title) : sug.title;
@@ -1986,7 +2024,7 @@ export default function TraineeProjects({ courseIdOverride, isEmbedded = false }
                                 <button
                                     type="button"
                                     className={`ws-tab-btn ${dashboardTab === 'overview' ? 'active' : ''}`}
-                                    onClick={() => setDashboardTab('overview')}
+                                    onClick={() => { setDashboardTab('overview'); setTeamActionError(''); setTeamActionSuccess(''); }}
                                 >
                                     <FileText size={16} />
                                     <span>{lang === 'ar' ? 'نظرة عامة والمقترح الرسمي' : 'Overview & Proposal'}</span>
@@ -1995,7 +2033,7 @@ export default function TraineeProjects({ courseIdOverride, isEmbedded = false }
                                     <button
                                         type="button"
                                         className={`ws-tab-btn ${dashboardTab === 'team' ? 'active' : ''}`}
-                                        onClick={() => setDashboardTab('team')}
+                                        onClick={() => { setDashboardTab('team'); setTeamActionError(''); setTeamActionSuccess(''); }}
                                     >
                                         <Users size={16} />
                                         <span>{lang === 'ar' ? 'فريق العمل والزملاء' : 'My Team & Collaborators'}</span>
@@ -2007,7 +2045,7 @@ export default function TraineeProjects({ courseIdOverride, isEmbedded = false }
                                 <button
                                     type="button"
                                     className={`ws-tab-btn ${dashboardTab === 'docs' ? 'active' : ''}`}
-                                    onClick={() => setDashboardTab('docs')}
+                                    onClick={() => { setDashboardTab('docs'); setTeamActionError(''); setTeamActionSuccess(''); }}
                                 >
                                     <Paperclip size={16} />
                                     <span>{lang === 'ar' ? 'التوثيق وروابط المشروع' : 'Documentation & Links'}</span>
@@ -2113,13 +2151,23 @@ export default function TraineeProjects({ courseIdOverride, isEmbedded = false }
                                     <div className="tab-pane-content">
                                         {/* Alerts */}
                                         {teamActionSuccess && (
-                                            <div className="alert alert-success" style={{ marginBottom: '1rem' }}>
-                                                <CheckCircle2 size={16} /> {teamActionSuccess}
+                                            <div className="alert alert-success" style={{ marginBottom: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                                    <CheckCircle2 size={16} /> <span>{teamActionSuccess}</span>
+                                                </div>
+                                                <button type="button" onClick={() => setTeamActionSuccess('')} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'inherit', padding: '2px', display: 'flex' }}>
+                                                    <X size={14} />
+                                                </button>
                                             </div>
                                         )}
                                         {teamActionError && (
-                                            <div className="alert alert-error" style={{ marginBottom: '1rem' }}>
-                                                <AlertCircle size={16} /> {teamActionError}
+                                            <div className="alert alert-error" style={{ marginBottom: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                                    <AlertCircle size={16} /> <span>{teamActionError}</span>
+                                                </div>
+                                                <button type="button" onClick={() => setTeamActionError('')} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'inherit', padding: '2px', display: 'flex' }}>
+                                                    <X size={14} />
+                                                </button>
                                             </div>
                                         )}
 
@@ -3968,6 +4016,156 @@ export default function TraineeProjects({ courseIdOverride, isEmbedded = false }
                             >
                                 {deletingIdea ? <Loader2 className="spin" size={16} /> : <Trash2 size={16} />}
                                 <span>{lang === 'ar' ? 'تأكيد الحذف' : 'Confirm Delete'}</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* ═══════════════════════════════════════════════════════════════
+                AUTO-APPROVAL CONFIRMATION MODAL
+            ════════════════════════════════════════════════════════════════ */}
+            {pendingAutoApproveProject && (
+                <div 
+                    className="modal-overlay" 
+                    style={{ zIndex: 10010, backdropFilter: 'blur(6px)', background: 'rgba(15, 23, 42, 0.75)' }} 
+                    onClick={handleCancelCatalogSelection}
+                >
+                    <div 
+                        className="modal-box" 
+                        onClick={e => e.stopPropagation()} 
+                        style={{ maxWidth: '520px', padding: '1.75rem', borderRadius: '18px', boxShadow: '0 20px 45px rgba(0, 0, 0, 0.3)' }}
+                    >
+                        <div style={{ display: 'flex', alignItems: 'flex-start', gap: '14px', marginBottom: '1.25rem' }}>
+                            <div style={{ 
+                                width: 48, 
+                                height: 48, 
+                                borderRadius: 12, 
+                                background: 'rgba(245, 158, 11, 0.12)', 
+                                color: '#d97706', 
+                                display: 'flex', 
+                                alignItems: 'center', 
+                                justifyContent: 'center',
+                                flexShrink: 0 
+                            }}>
+                                <AlertTriangle size={26} />
+                            </div>
+                            <div style={{ flex: 1 }}>
+                                <h3 style={{ margin: 0, fontSize: '1.18rem', fontWeight: 800, color: 'var(--text-0, #0f172a)' }}>
+                                    {lang === 'ar' ? 'تأكيد اختيار المشروع والاعتماد التلقائي' : 'Confirm Auto-Approved Project Selection'}
+                                </h3>
+                                <p style={{ margin: '4px 0 0', fontSize: '0.84rem', color: 'var(--text-muted, #64748b)' }}>
+                                    {lang === 'ar' 
+                                        ? 'مشروع رسمي معتمد مسبقاً من دليل مشاريع الكلية' 
+                                        : 'Official pre-approved proposal from university catalog'}
+                                </p>
+                            </div>
+                            <button 
+                                type="button" 
+                                className="modal-close-icon-btn" 
+                                onClick={handleCancelCatalogSelection} 
+                                disabled={selectingCatalog}
+                                style={{ marginTop: '-4px' }}
+                            >
+                                <X size={18} />
+                            </button>
+                        </div>
+
+                        {/* Selected Project Summary Box */}
+                        <div style={{ 
+                            background: 'var(--bg-subtle, #f8fafc)', 
+                            border: '1px solid var(--border, #e2e8f0)', 
+                            borderRadius: '12px', 
+                            padding: '1rem', 
+                            marginBottom: '1.2rem' 
+                        }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
+                                <span className="catalog-item-id">#{pendingAutoApproveProject.id}</span>
+                                <span className={`category-tag ${String(pendingAutoApproveProject.category || '').toLowerCase()}`}>
+                                    {(() => {
+                                        const k = String(pendingAutoApproveProject.category || '').toLowerCase();
+                                        switch (k) {
+                                            case 'software': return lang === 'ar' ? 'برمجيات وذكاء اصطناعي' : 'Software / AI';
+                                            case 'yanshee': return lang === 'ar' ? 'روبوت يانشي' : 'Yanshee';
+                                            case 'nao': return lang === 'ar' ? 'روبوت ناو' : 'NAO';
+                                            case 'integrated': return lang === 'ar' ? 'مشاريع مدمجة' : 'Integrated';
+                                            default: return pendingAutoApproveProject.category || k;
+                                        }
+                                    })()}
+                                </span>
+                                {pendingAutoApproveProject.level && (
+                                    <span style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: 600 }}>
+                                        • {pendingAutoApproveProject.level}
+                                    </span>
+                                )}
+                            </div>
+                            <div style={{ fontWeight: 700, fontSize: '1rem', color: 'var(--text-0, #0f172a)', lineHeight: 1.4 }}>
+                                {pendingAutoApproveProject.title}
+                            </div>
+                            {pendingAutoApproveProject.skills && (
+                                <div style={{ fontSize: '0.78rem', color: '#64748b', marginTop: '6px' }}>
+                                    <strong style={{ color: 'var(--text-1, #475569)' }}>{lang === 'ar' ? 'المهارات والتقنيات:' : 'Skills / Stack:'}</strong> {pendingAutoApproveProject.skills}
+                                </div>
+                            )}
+                        </div>
+
+                        {/* Critical Notice Warning */}
+                        <div style={{ 
+                            background: 'rgba(239, 68, 68, 0.07)', 
+                            border: '1px solid rgba(239, 68, 68, 0.25)', 
+                            borderRadius: '12px', 
+                            padding: '0.95rem 1.1rem', 
+                            marginBottom: '1.5rem',
+                            display: 'flex',
+                            alignItems: 'flex-start',
+                            gap: '10px'
+                        }}>
+                            <ShieldAlert size={20} style={{ color: '#dc2626', flexShrink: 0, marginTop: '2px' }} />
+                            <div style={{ fontSize: '0.86rem', color: '#991b1b', lineHeight: 1.55 }}>
+                                <div style={{ fontWeight: 800, marginBottom: '2px' }}>
+                                    {lang === 'ar' ? 'تنبيه هام لا يمكن التراجع عنه:' : 'Important Notice:'}
+                                </div>
+                                <div>
+                                    {lang === 'ar' 
+                                        ? 'سيتم اعتماد هذا المشروع تلقائياً وفورياً بمجرد التأكيد، ولن تتمكن من تعديل أو تغيير فكرة المشروع وعنوانه لاحقاً بعد اعتماده (يمكنك فقط إضافة أعضاء الفريق ورفع ملفات المشروع والتسليمات).' 
+                                        : 'This project will be automatically approved immediately upon confirmation. You will NOT be able to edit or change the idea title, topic, or description later once confirmed (you will only be able to add team members and upload deliverables).'}
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Actions */}
+                        <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end', alignItems: 'center', flexWrap: 'wrap' }}>
+                            <button
+                                type="button"
+                                className="btn btn-ghost"
+                                onClick={handleCancelCatalogSelection}
+                                disabled={selectingCatalog}
+                                style={{ padding: '0.65rem 1.25rem' }}
+                            >
+                                {lang === 'ar' ? 'إلغاء' : 'Cancel'}
+                            </button>
+                            <button
+                                type="button"
+                                className="btn btn-primary"
+                                onClick={handleConfirmCatalogSelection}
+                                disabled={selectingCatalog}
+                                style={{ 
+                                    background: 'linear-gradient(135deg, #059669 0%, #047857 100%)', 
+                                    borderColor: '#059669',
+                                    color: '#ffffff',
+                                    fontWeight: 700,
+                                    padding: '0.65rem 1.45rem',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '7px'
+                                }}
+                            >
+                                {selectingCatalog ? <Loader2 className="spin" size={16} /> : <CheckCircle2 size={16} />}
+                                <span>
+                                    {selectingCatalog 
+                                        ? (lang === 'ar' ? 'جاري الاعتماد والحفظ...' : 'Submitting & Approving...') 
+                                        : (lang === 'ar' ? 'تأكيد واختيار المشروع' : 'Confirm & Select Project')}
+                                </span>
                             </button>
                         </div>
                     </div>

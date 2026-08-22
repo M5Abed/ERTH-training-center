@@ -10,14 +10,17 @@ if (file_exists($envFile)) {
     if ($lines) {
         foreach ($lines as $line) {
             $line = trim($line);
-            if (empty($line) || strpos($line, '#') === 0) continue;
+            if (empty($line) || strpos($line, '#') === 0)
+                continue;
             if (strpos($line, '=') !== false) {
                 list($key, $value) = explode('=', $line, 2);
                 $key = trim($key);
                 $value = trim($value);
                 // Strip matched enclosing quotes only
-                if ((str_starts_with($value, '"') && str_ends_with($value, '"')) ||
-                    (str_starts_with($value, "'") && str_ends_with($value, "'"))) {
+                if (
+                    (str_starts_with($value, '"') && str_ends_with($value, '"')) ||
+                    (str_starts_with($value, "'") && str_ends_with($value, "'"))
+                ) {
                     $value = substr($value, 1, -1);
                 }
                 if (!defined($key)) {
@@ -157,10 +160,10 @@ function db(): PDO
     if ($pdo !== null)
         return $pdo;
 
-    $host    = defined('DB_HOST') ? DB_HOST : 'localhost';
-    $dbname  = defined('DB_NAME') ? DB_NAME : 'nmu_thinktank';
-    $user    = defined('DB_USER') ? DB_USER : 'erth_user';
-    $pass    = defined('DB_PASS') ? DB_PASS : 'change_me_in_production';
+    $host = defined('DB_HOST') ? DB_HOST : 'localhost';
+    $dbname = defined('DB_NAME') ? DB_NAME : 'nmu_thinktank';
+    $user = defined('DB_USER') ? DB_USER : 'erth_user';
+    $pass = defined('DB_PASS') ? DB_PASS : 'change_me_in_production';
     $charset = defined('DB_CHARSET') ? DB_CHARSET : 'utf8mb4';
 
     // 1. Direct configured connection
@@ -192,7 +195,8 @@ function db(): PDO
                     PDO::ATTR_TIMEOUT => 2,
                 ]);
                 return $pdo;
-            } catch (PDOException $e) {}
+            } catch (PDOException $e) {
+            }
         }
 
         http_response_code(500);
@@ -235,6 +239,16 @@ function _autoMigrate(): void
         if (empty($ftCols)) {
             db()->exec("ALTER TABLE users ADD COLUMN final_track VARCHAR(255) NULL AFTER program");
         }
+        $uDateCols = db()->query("SHOW COLUMNS FROM users LIKE 'training_start_date'")->fetchAll();
+        if (empty($uDateCols)) {
+            db()->exec("ALTER TABLE users ADD COLUMN training_start_date DATE NULL");
+        }
+        $uDocCols = db()->query("SHOW COLUMNS FROM users LIKE 'verification_doc_url'")->fetchAll();
+        if (empty($uDocCols)) {
+            db()->exec("ALTER TABLE users ADD COLUMN verification_doc_url TEXT NULL");
+            db()->exec("ALTER TABLE users ADD COLUMN verification_status VARCHAR(50) DEFAULT 'pending'");
+            db()->exec("ALTER TABLE users ADD COLUMN verification_feedback TEXT NULL");
+        }
 
         // Add variables to trainee_enrollments
         $teCols = db()->query("SHOW COLUMNS FROM trainee_enrollments LIKE 'course_code'")->fetchAll();
@@ -243,6 +257,10 @@ function _autoMigrate(): void
             db()->exec("ALTER TABLE trainee_enrollments ADD COLUMN program VARCHAR(255) NULL AFTER course_code");
             db()->exec("ALTER TABLE trainee_enrollments ADD COLUMN final_track VARCHAR(255) NULL AFTER program");
             db()->exec("ALTER TABLE trainee_enrollments ADD COLUMN final_grade DECIMAL(5,2) NULL AFTER final_track");
+        }
+        $teDateCols = db()->query("SHOW COLUMNS FROM trainee_enrollments LIKE 'training_start_date'")->fetchAll();
+        if (empty($teDateCols)) {
+            db()->exec("ALTER TABLE trainee_enrollments ADD COLUMN training_start_date DATE NULL");
         }
         $confCols = db()->query("SHOW COLUMNS FROM trainee_enrollments LIKE 'technical_track_confirmed'")->fetchAll();
         if (empty($confCols)) {
@@ -281,12 +299,82 @@ function _autoMigrate(): void
                 WHERE (c.course_type = 'external' OR c.name LIKE '%external%' OR c.name LIKE '%خارجي%' OR c.category LIKE '%external%' OR c.category LIKE '%خارجي%') 
                   AND te.training_type != 'external'
             ");
-        } catch (Throwable $e) {}
+
+            // Auto-sync verification documents between trainee_enrollments and users
+            db()->exec("
+                UPDATE users u 
+                JOIN (
+                    SELECT trainee_id, MAX(verification_doc_url) as doc_url, MAX(training_start_date) as st_date, MAX(final_track) as f_track
+                    FROM trainee_enrollments 
+                    WHERE verification_doc_url IS NOT NULL AND verification_doc_url != '' 
+                    GROUP BY trainee_id
+                ) te ON te.trainee_id = u.id 
+                SET u.verification_doc_url = te.doc_url,
+                    u.training_start_date = COALESCE(u.training_start_date, te.st_date),
+                    u.final_track = COALESCE(u.final_track, te.f_track)
+                WHERE u.verification_doc_url IS NULL OR u.verification_doc_url = ''
+            ");
+
+            db()->exec("
+                UPDATE trainee_enrollments te 
+                JOIN users u ON te.trainee_id = u.id 
+                SET te.verification_doc_url = u.verification_doc_url,
+                    te.training_start_date = COALESCE(te.training_start_date, u.training_start_date),
+                    te.final_track = COALESCE(te.final_track, u.final_track)
+                WHERE (te.verification_doc_url IS NULL OR te.verification_doc_url = '') 
+                  AND u.verification_doc_url IS NOT NULL AND u.verification_doc_url != ''
+            ");
+
+            // Scan uploads/verification directory for any uploaded files that exist on disk but are unlinked in DB
+            $verifDir = __DIR__ . '/../uploads/verification/';
+            if (is_dir($verifDir)) {
+                $files = scandir($verifDir);
+                if ($files) {
+                    $userFiles = [];
+                    foreach ($files as $f) {
+                        if (preg_match('/^verif_(\d+)_(\d+)_(\d+)_/i', $f, $m)) {
+                            $cId = (int)$m[1];
+                            $uId = (int)$m[2];
+                            $ts  = (int)$m[3];
+                            if (!isset($userFiles[$uId]) || $ts > $userFiles[$uId]['ts']) {
+                                $userFiles[$uId] = [
+                                    'course_id' => $cId,
+                                    'file_url'  => '/uploads/verification/' . $f,
+                                    'ts'        => $ts
+                                ];
+                            }
+                        }
+                    }
+                    if (!empty($userFiles)) {
+                        $updUser = db()->prepare("
+                            UPDATE users 
+                            SET verification_doc_url = ?, 
+                                verification_status = CASE WHEN verification_status = 'none' OR verification_status IS NULL THEN 'pending' ELSE verification_status END 
+                            WHERE id = ? AND (verification_doc_url IS NULL OR verification_doc_url = '')
+                        ");
+                        $updEnr = db()->prepare("
+                            UPDATE trainee_enrollments 
+                            SET verification_doc_url = ?, 
+                                verification_status = CASE WHEN verification_status = 'none' OR verification_status IS NULL THEN 'pending' ELSE verification_status END,
+                                training_type = 'external' 
+                            WHERE trainee_id = ? AND (verification_doc_url IS NULL OR verification_doc_url = '')
+                        ");
+                        foreach ($userFiles as $uId => $fInfo) {
+                            $updUser->execute([$fInfo['file_url'], $uId]);
+                            $updEnr->execute([$fInfo['file_url'], $uId]);
+                        }
+                    }
+                }
+            }
+        } catch (Throwable $e) {
+            error_log("Verification sync error: " . $e->getMessage());
+        }
 
         // Ensure admin accounts are fully flagged and approved
         try {
             db()->exec("UPDATE users SET is_admin = 1, role = 'admin', approval_status = 'approved' WHERE LOWER(email) LIKE 'admin@%' OR role = 'admin'");
-        } catch (Throwable $e) {}
+        } catch (Throwable $e) {
+        }
 
         // 2. Execute 002_training_schema.sql if tables do not exist
         $trainingSchemaFile = __DIR__ . '/../db_dump/002_training_schema.sql';
@@ -348,7 +436,8 @@ function _autoMigrate(): void
             if (in_array('description_en', $tiCols, true)) {
                 db()->exec("ALTER TABLE training_ideas MODIFY COLUMN description_en TEXT NULL DEFAULT NULL");
             }
-        } catch (Throwable $e) {}
+        } catch (Throwable $e) {
+        }
 
         // 3. Ensure training_evaluations table exists
         db()->exec("
@@ -454,8 +543,8 @@ function _autoMigrate(): void
         // 6a. Auto-repair projects_catalog categories if needed
         if (file_exists(__DIR__ . '/training/ideas/catalog_64_data.php')) {
             try {
-                $pCount = (int)db()->query("SELECT COUNT(*) FROM projects_catalog")->fetchColumn();
-                $pRobotics = (int)db()->query("SELECT COUNT(*) FROM projects_catalog WHERE category IN ('yanshee', 'nao', 'integrated')")->fetchColumn();
+                $pCount = (int) db()->query("SELECT COUNT(*) FROM projects_catalog")->fetchColumn();
+                $pRobotics = (int) db()->query("SELECT COUNT(*) FROM projects_catalog WHERE category IN ('yanshee', 'nao', 'integrated')")->fetchColumn();
                 if ($pCount < 64 || $pRobotics < 30) {
                     require_once __DIR__ . '/training/ideas/catalog_64_data.php';
                     if (function_exists('getCatalog64')) {
@@ -476,16 +565,17 @@ function _autoMigrate(): void
                             ON DUPLICATE KEY UPDATE content = VALUES(content)
                         ");
                         foreach ($catItems as $ci) {
-                            $catStmt->execute([(int)$ci['id'], $ci['title'], $ci['category'], $ci['level'], $ci['skills'] ?? '', (int)($ci['display_order'] ?? $ci['id'])]);
+                            $catStmt->execute([(int) $ci['id'], $ci['title'], $ci['category'], $ci['level'], $ci['skills'] ?? '', (int) ($ci['display_order'] ?? $ci['id'])]);
                             if (!empty($ci['sections']) && is_array($ci['sections'])) {
                                 foreach ($ci['sections'] as $sKey => $sVal) {
-                                    $secStmt->execute([(int)$ci['id'], $sKey, $sVal]);
+                                    $secStmt->execute([(int) $ci['id'], $sKey, $sVal]);
                                 }
                             }
                         }
                     }
                 }
-            } catch (Throwable $e) {}
+            } catch (Throwable $e) {
+            }
         }
 
         // 6b. Ensure course_project_votes table exists
@@ -555,7 +645,7 @@ function _autoMigrate(): void
         ");
 
         // Seed 4 official default providers if table is empty
-        $pCount = (int)db()->query("SELECT COUNT(*) FROM external_training_providers")->fetchColumn();
+        $pCount = (int) db()->query("SELECT COUNT(*) FROM external_training_providers")->fetchColumn();
         if ($pCount === 0) {
             $db = db();
             $seedProviders = [
@@ -674,7 +764,7 @@ function requireSession(): int
             if (strcasecmp($k, 'Authorization') === 0) {
                 $authHeader = $v;
             } elseif (strcasecmp($k, 'X-User-Id') === 0 && empty($candidateRaw)) {
-                $candidateRaw = trim((string)$v);
+                $candidateRaw = trim((string) $v);
             }
         }
     }
@@ -686,7 +776,7 @@ function requireSession(): int
             if (strcasecmp($k, 'Authorization') === 0) {
                 $authHeader = $v;
             } elseif (strcasecmp($k, 'X-User-Id') === 0 && empty($candidateRaw)) {
-                $candidateRaw = trim((string)$v);
+                $candidateRaw = trim((string) $v);
             }
         }
     }
@@ -698,7 +788,7 @@ function requireSession(): int
 
     // HTTP_X_USER_ID sent by frontend
     if (empty($candidateRaw) && !empty($_SERVER['HTTP_X_USER_ID'])) {
-        $candidateRaw = trim((string)$_SERVER['HTTP_X_USER_ID']);
+        $candidateRaw = trim((string) $_SERVER['HTTP_X_USER_ID']);
     }
 
     // 3. Resolve and validate
@@ -713,7 +803,8 @@ function requireSession(): int
                     $_SESSION['user_id'] = (int) $uRow['id'];
                     return (int) $uRow['id'];
                 }
-            } catch (Throwable $e) {}
+            } catch (Throwable $e) {
+            }
         }
     }
 
@@ -726,10 +817,11 @@ function requireSession(): int
                 $stmt->execute([$cookieId]);
                 $uRow = $stmt->fetch();
                 if ($uRow) {
-                    $_SESSION['user_id'] = (int)$uRow['id'];
-                    return (int)$uRow['id'];
+                    $_SESSION['user_id'] = (int) $uRow['id'];
+                    return (int) $uRow['id'];
                 }
-            } catch (Throwable $e) {}
+            } catch (Throwable $e) {
+            }
         }
     }
 
@@ -840,17 +932,18 @@ function generateUuidV4(): string
 function ensureUuidSchema(): void
 {
     static $schemaChecked = false;
-    if ($schemaChecked) return;
+    if ($schemaChecked)
+        return;
     $schemaChecked = true;
 
     try {
         $db = db();
         $tables = [
-            'users'               => 'id',
-            'training_courses'    => 'id',
-            'training_ideas'      => 'id',
+            'users' => 'id',
+            'training_courses' => 'id',
+            'training_ideas' => 'id',
             'trainee_enrollments' => 'id',
-            'training_topics'     => 'id'
+            'training_topics' => 'id'
         ];
 
         foreach ($tables as $table => $idCol) {
@@ -868,9 +961,11 @@ function ensureUuidSchema(): void
                         }
                     }
                 }
-            } catch (Throwable $e) {}
+            } catch (Throwable $e) {
+            }
         }
-    } catch (Throwable $e) {}
+    } catch (Throwable $e) {
+    }
 }
 
 /**
@@ -878,11 +973,12 @@ function ensureUuidSchema(): void
  */
 function resolveUserId(mixed $rawId): int
 {
-    if (empty($rawId)) return 0;
-    $rawStr = trim((string)$rawId);
+    if (empty($rawId))
+        return 0;
+    $rawStr = trim((string) $rawId);
 
-    if (is_numeric($rawStr) && (int)$rawStr > 0) {
-        return (int)$rawStr;
+    if (is_numeric($rawStr) && (int) $rawStr > 0) {
+        return (int) $rawStr;
     }
 
     if (preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i', $rawStr)) {
@@ -890,8 +986,10 @@ function resolveUserId(mixed $rawId): int
             $stmt = db()->prepare("SELECT id FROM users WHERE uuid = ? LIMIT 1");
             $stmt->execute([$rawStr]);
             $found = $stmt->fetchColumn();
-            if ($found) return (int)$found;
-        } catch (Throwable $e) {}
+            if ($found)
+                return (int) $found;
+        } catch (Throwable $e) {
+        }
     }
 
     return 0;
@@ -902,15 +1000,18 @@ function resolveUserId(mixed $rawId): int
  */
 function getUserUuid(int $userId): string
 {
-    if ($userId <= 0) return '';
+    if ($userId <= 0)
+        return '';
     try {
         $stmt = db()->prepare("SELECT uuid FROM users WHERE id = ? LIMIT 1");
         $stmt->execute([$userId]);
         $u = $stmt->fetchColumn();
-        if ($u && is_string($u) && strlen($u) >= 10) return (string)$u;
-    } catch (Throwable $e) {}
+        if ($u && is_string($u) && strlen($u) >= 10)
+            return (string) $u;
+    } catch (Throwable $e) {
+    }
 
-    return (string)$userId;
+    return (string) $userId;
 }
 
 /**
@@ -918,13 +1019,16 @@ function getUserUuid(int $userId): string
  */
 function resolveCourseId(mixed $rawId): int
 {
-    if (empty($rawId)) return 0;
-    $rawStr = trim((string)$rawId);
-    if (empty($rawStr)) return 0;
+    if (empty($rawId))
+        return 0;
+    $rawStr = trim((string) $rawId);
+    if (empty($rawStr))
+        return 0;
 
     if (is_numeric($rawStr)) {
-        $id = (int)$rawStr;
-        if ($id > 0) return $id;
+        $id = (int) $rawStr;
+        if ($id > 0)
+            return $id;
     }
 
     // 1. Check if UUID matches
@@ -933,8 +1037,10 @@ function resolveCourseId(mixed $rawId): int
             $stmt = db()->prepare("SELECT id FROM training_courses WHERE uuid = ? LIMIT 1");
             $stmt->execute([$rawStr]);
             $found = $stmt->fetchColumn();
-            if ($found) return (int)$found;
-        } catch (Throwable $e) {}
+            if ($found)
+                return (int) $found;
+        } catch (Throwable $e) {
+        }
     }
 
     $db = db();
@@ -943,27 +1049,33 @@ function resolveCourseId(mixed $rawId): int
         $stmt = $db->prepare("SELECT id FROM training_courses WHERE LOWER(course_code) = LOWER(?) OR LOWER(name) = LOWER(?) LIMIT 1");
         $stmt->execute([$rawStr, $rawStr]);
         $found = $stmt->fetchColumn();
-        if ($found) return (int)$found;
-    } catch (Throwable $e) {}
+        if ($found)
+            return (int) $found;
+    } catch (Throwable $e) {
+    }
 
     // 3. Check slug / keyword matching
     try {
         if (stripos($rawStr, 'robot') !== false) {
             $rStmt = $db->query("SELECT id FROM training_courses WHERE LOWER(name) LIKE '%robot%' OR LOWER(category) LIKE '%robot%' ORDER BY id ASC LIMIT 1");
             $rId = $rStmt->fetchColumn();
-            if ($rId) return (int)$rId;
+            if ($rId)
+                return (int) $rId;
         }
         if (stripos($rawStr, 'extern') !== false || stripos($rawStr, 'خارجي') !== false) {
             $eStmt = $db->query("SELECT id FROM training_courses WHERE course_type = 'external' OR LOWER(name) LIKE '%external%' OR LOWER(name) LIKE '%خارجي%' ORDER BY id ASC LIMIT 1");
             $eId = $eStmt->fetchColumn();
-            if ($eId) return (int)$eId;
+            if ($eId)
+                return (int) $eId;
         }
         if ($rawStr === 'default') {
             $dStmt = $db->query("SELECT id FROM training_courses ORDER BY id ASC LIMIT 1");
             $dId = $dStmt->fetchColumn();
-            if ($dId) return (int)$dId;
+            if ($dId)
+                return (int) $dId;
         }
-    } catch (Throwable $e) {}
+    } catch (Throwable $e) {
+    }
 
     return 0;
 }
@@ -973,15 +1085,18 @@ function resolveCourseId(mixed $rawId): int
  */
 function getCourseUuid(int $courseId): string
 {
-    if ($courseId <= 0) return '';
+    if ($courseId <= 0)
+        return '';
     try {
         $stmt = db()->prepare("SELECT uuid FROM training_courses WHERE id = ? LIMIT 1");
         $stmt->execute([$courseId]);
         $u = $stmt->fetchColumn();
-        if ($u && is_string($u) && strlen($u) >= 10) return (string)$u;
-    } catch (Throwable $e) {}
+        if ($u && is_string($u) && strlen($u) >= 10)
+            return (string) $u;
+    } catch (Throwable $e) {
+    }
 
-    return (string)$courseId;
+    return (string) $courseId;
 }
 
 /**
@@ -989,11 +1104,12 @@ function getCourseUuid(int $courseId): string
  */
 function resolveIdeaId(mixed $rawId): int
 {
-    if (empty($rawId)) return 0;
-    $rawStr = trim((string)$rawId);
+    if (empty($rawId))
+        return 0;
+    $rawStr = trim((string) $rawId);
 
-    if (is_numeric($rawStr) && (int)$rawStr > 0) {
-        return (int)$rawStr;
+    if (is_numeric($rawStr) && (int) $rawStr > 0) {
+        return (int) $rawStr;
     }
 
     if (preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i', $rawStr)) {
@@ -1001,8 +1117,10 @@ function resolveIdeaId(mixed $rawId): int
             $stmt = db()->prepare("SELECT id FROM training_ideas WHERE uuid = ? LIMIT 1");
             $stmt->execute([$rawStr]);
             $found = $stmt->fetchColumn();
-            if ($found) return (int)$found;
-        } catch (Throwable $e) {}
+            if ($found)
+                return (int) $found;
+        } catch (Throwable $e) {
+        }
     }
 
     return 0;
@@ -1013,15 +1131,18 @@ function resolveIdeaId(mixed $rawId): int
  */
 function getIdeaUuid(int $ideaId): string
 {
-    if ($ideaId <= 0) return '';
+    if ($ideaId <= 0)
+        return '';
     try {
         $stmt = db()->prepare("SELECT uuid FROM training_ideas WHERE id = ? LIMIT 1");
         $stmt->execute([$ideaId]);
         $u = $stmt->fetchColumn();
-        if ($u && is_string($u) && strlen($u) >= 10) return (string)$u;
-    } catch (Throwable $e) {}
+        if ($u && is_string($u) && strlen($u) >= 10)
+            return (string) $u;
+    } catch (Throwable $e) {
+    }
 
-    return (string)$ideaId;
+    return (string) $ideaId;
 }
 
 /**
@@ -1159,8 +1280,8 @@ function sanitizeUserResponse(array $user, bool $isSelf = false): array
 
     // Ensure UUID is present and mask integer ID with UUID
     if (!empty($user['id']) && is_numeric($user['id'])) {
-        $realId = (int)$user['id'];
-        $uuid = !empty($user['uuid']) ? (string)$user['uuid'] : getUserUuid($realId);
+        $realId = (int) $user['id'];
+        $uuid = !empty($user['uuid']) ? (string) $user['uuid'] : getUserUuid($realId);
         $user['uuid'] = $uuid;
         $user['id'] = $uuid; // Mask real database ID with UUID
     }

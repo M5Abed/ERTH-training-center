@@ -295,7 +295,10 @@ export default function Topbar({ onMenuClick }) {
                         </button>
                         {showUserMenu && (
                             <div className="topbar-user-dropdown">
-
+                                <button className="topbar-dropdown-item" onClick={() => { setShowUserMenu(false); navigate('/profile'); }}>
+                                    <UserCircle size={16} />
+                                    {lang === 'ar' ? 'الملف الشخصي وإعدادات التدريب' : 'Profile & Training'}
+                                </button>
                                 <button className="topbar-dropdown-item" onClick={() => { setShowUserMenu(false); setShowPasswordModal(true); }}>
                                     <Shield size={16} />
                                     {lang === 'ar' ? 'تغيير كلمة المرور' : 'Change Password'}

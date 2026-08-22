@@ -18,6 +18,7 @@ const DocumentsArchive    = lazy(() => import('./pages/DocumentsArchive'))
 const TraineesManagement  = lazy(() => import('./pages/TraineesManagement'))
 const TrainingApprovals   = lazy(() => import('./pages/TrainingApprovals'))
 const CertificateVerification = lazy(() => import('./pages/CertificateVerification'))
+const Profile             = lazy(() => import('./pages/Profile'))
 
 /* ── Error Boundary: catches lazy-load failures instead of crashing to "/" ── */
 class PageErrorBoundary extends Component {
@@ -112,6 +113,7 @@ export default function App() {
             <Route path="/courses/robotics"  element={<TrainingCourseDetail courseIdOverride="robotics" />} />
             <Route path="/courses/robotics/*"element={<TrainingCourseDetail courseIdOverride="robotics" />} />
             <Route path="/courses/:id"       element={<TrainingCourseDetail />} />
+            <Route path="/profile"           element={<Profile />} />
             <Route path="/projects"          element={<TraineeProjects />} />
             <Route path="/submitted-projects"element={<TraineeProjects />} />
             <Route path="/trainee-projects"  element={<TraineeProjects />} />

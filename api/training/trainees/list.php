@@ -64,13 +64,16 @@ try {
             u.full_name,
             u.email,
             COALESCE(u.student_id, u.academic_id) AS student_id,
-            COALESCE(te.final_track, u.final_track) AS final_track,
-            te.training_start_date,
-            COALESCE(te.training_type, 'internal') AS training_type,
-            COALESCE(p.name, te.custom_provider_name) AS provider_name,
-            COALESCE(p.website_url, te.custom_provider_website) AS provider_website,
-            COALESCE(p.linkedin_url, te.custom_provider_linkedin) AS provider_linkedin,
-            te.enrolled_at,
+            MAX(COALESCE(NULLIF(TRIM(te.final_track), ''), NULLIF(TRIM(u.final_track), ''))) AS final_track,
+            MAX(COALESCE(NULLIF(TRIM(te.training_start_date), ''), NULLIF(TRIM(u.training_start_date), ''))) AS training_start_date,
+            MAX(COALESCE(NULLIF(TRIM(te.verification_doc_url), ''), NULLIF(TRIM(u.verification_doc_url), ''))) AS verification_doc_url,
+            MAX(COALESCE(NULLIF(TRIM(te.verification_status), ''), NULLIF(TRIM(u.verification_status), ''), 'pending')) AS verification_status,
+            MAX(COALESCE(NULLIF(TRIM(te.verification_feedback), ''), NULLIF(TRIM(u.verification_feedback), ''))) AS verification_feedback,
+            MAX(COALESCE(te.training_type, 'internal')) AS training_type,
+            MAX(COALESCE(p.name, te.custom_provider_name)) AS provider_name,
+            MAX(COALESCE(p.website_url, te.custom_provider_website)) AS provider_website,
+            MAX(COALESCE(p.linkedin_url, te.custom_provider_linkedin)) AS provider_linkedin,
+            MAX(te.enrolled_at) AS enrolled_at,
             (
                 SELECT GROUP_CONCAT(CONCAT(tc.id, ':::', tc.name) SEPARATOR '|||')
                 FROM trainee_enrollments te2
@@ -80,11 +83,11 @@ try {
             (SELECT COUNT(*) FROM training_ideas WHERE owner_id = u.id) AS idea_count,
             (SELECT COUNT(*) FROM trainee_topic_progress WHERE trainee_id = u.id) AS topics_viewed
         FROM users u
-        LEFT JOIN trainee_enrollments te ON te.trainee_id = u.id
+        LEFT JOIN trainee_enrollments te ON te.trainee_id = u.id " . ($courseId ? "AND te.course_id = " . (int)$courseId : "") . "
         LEFT JOIN external_training_providers p ON te.provider_id = p.id
         $where AND (TRIM(LOWER(COALESCE(u.role, ''))) IN ('trainee', 'student') OR u.id IN (SELECT trainee_id FROM trainee_enrollments))
           AND (u.approval_status != 'rejected' OR u.approval_status IS NULL)
-        GROUP BY u.id
+        GROUP BY u.id, u.full_name, u.email, u.student_id, u.academic_id
         ORDER BY u.full_name ASC
         LIMIT ? OFFSET ?
     ";
@@ -113,23 +116,26 @@ try {
         $tUuid = getUserUuid((int)$row['trainee_id']);
 
         $trainees[] = [
-            'enrollment_id'       => $tUuid,
-            'trainee_id'          => $tUuid,
-            'id'                  => $tUuid,
-            'full_name'           => $row['full_name'],
-            'email'               => $row['email'],
-            'student_id'          => $row['student_id'],
-            'final_track'         => $row['final_track'],
-            'training_start_date' => $row['training_start_date'] ?? null,
-            'training_type'       => $row['training_type'] ?? null,
-            'provider_name'       => $row['provider_name'] ?? null,
-            'provider_website'    => $row['provider_website'] ?? null,
-            'provider_linkedin'   => $row['provider_linkedin'] ?? null,
-            'enrolled_at'         => $row['enrolled_at'],
-            'courses'             => $coursesList,
-            'course_name'         => $firstCourseName,
-            'idea_count'          => (int)($row['idea_count'] ?? 0),
-            'topics_viewed'       => (int)($row['topics_viewed'] ?? 0)
+            'enrollment_id'          => $tUuid,
+            'trainee_id'             => $tUuid,
+            'id'                     => $tUuid,
+            'full_name'              => $row['full_name'],
+            'email'                  => $row['email'],
+            'student_id'             => $row['student_id'],
+            'final_track'            => $row['final_track'],
+            'training_start_date'    => $row['training_start_date'] ?? null,
+            'verification_doc_url'   => $row['verification_doc_url'] ?? null,
+            'verification_status'    => $row['verification_status'] ?? null,
+            'verification_feedback'  => $row['verification_feedback'] ?? null,
+            'training_type'          => $row['training_type'] ?? null,
+            'provider_name'          => $row['provider_name'] ?? null,
+            'provider_website'       => $row['provider_website'] ?? null,
+            'provider_linkedin'      => $row['provider_linkedin'] ?? null,
+            'enrolled_at'            => $row['enrolled_at'],
+            'courses'                => $coursesList,
+            'course_name'            => $firstCourseName,
+            'idea_count'             => (int)($row['idea_count'] ?? 0),
+            'topics_viewed'          => (int)($row['topics_viewed'] ?? 0)
         ];
     }
 
