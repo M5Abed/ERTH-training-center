@@ -1,151 +1,63 @@
-# ThinkTank — New Mansoura University Field Training Platform
+# ERTH — Field Training Management Platform
 
-[![React](https://img.shields.io/badge/Frontend-React%2019-61DAFB?logo=react)](https://react.dev/)
-[![Vite](https://img.shields.io/badge/Bundler-Vite%207-646CFF?logo=vite)](https://vitejs.dev/)
-[![PHP](https://img.shields.io/badge/Backend-PHP%208-777BB4?logo=php)](https://www.php.net/)
-[![MySQL](https://img.shields.io/badge/Database-MySQL%208.0-4479A1?logo=mysql)](https://www.mysql.com/)
-[![Docker](https://img.shields.io/badge/Deployment-Docker%20Compose-2496ED?logo=docker)](https://www.docker.com/)
+The second version of the ERTH Matching platform — a complete system for managing field training at the Faculty of Computer Science and Engineering, New Mansoura University.
 
-A modern, full-stack field training and smart team formation platform designed for **New Mansoura University**. ThinkTank enables students, trainers, and administrators to collaborate seamlessly on field training courses, project proposals, team matching, AI-assisted project generation, and document management.
+Not just team matching anymore: this version follows a trainee from registration, through training content, to delivery and evaluation of their final project.
 
----
+## The problem it solves
 
-## 🌟 Key Features
+Forming graduation teams by friendship alone often leaves a team without the skills to build its idea. ERTH Matching (v1) fixed that by suggesting skills for a project idea and matching people by skill compatibility.
 
-- **🎓 Field Training & Course Management**: Explore active training courses, enroll trainees, view course details, topics, and training materials.
-- **💡 Smart Idea & Project Management**: Submit, evaluate, filter, and track project proposals with status workflows (Pending, Approved, Needs Revision).
-- **🤖 Groq AI Assistance**: Automatically extract skills and expand raw project ideas into structured project descriptions using Groq Cloud API (`llama-3.1-8b-instant`).
-- **👥 Role-Based Portals**: Tailored interfaces for Trainees, Trainers (Coaches/Instructors), and System Administrators.
-- **🏆 Idea Leaderboard & Analytics**: Showcase top-rated project ideas and track overall platform statistics.
-- **📁 Document Archive & Materials**: Upload and manage project documentation, PDFs, links, and topic materials.
-- **🌐 Full Bilingual Support**: Seamless live toggle between English (LTR) and Arabic (RTL) interfaces with Cairo & Inter typography.
-- **🎨 FlowMind Visual Design System**: Modern dark-mode aesthetic with glassmorphism, responsive CSS tokens, and high-performance micro-animations.
+Field training had the same manual problem: trainees join, assistants explain material, then trainees build a final project — with no central tool connecting trainees, trainers and admins. This platform is that tool.
 
----
+## What it does
 
-## 🛠️ Tech Stack
+- **Training management** — trainees, trainers, training content, and the full project lifecycle from idea to delivery and evaluation
+- **Roles** — trainee, trainer, admin, plus evaluator
+- **Skill matching (from v1)** — publish a project idea, AI (Groq API) suggests the skills needed, matching ranks the most suitable people with a compatibility %
+- **Team formation** — match by skill, or invite friends directly
+- **Documents & content** — courses, lectures, materials, project proposals
 
-### Frontend
-- **Framework**: React 19 SPA
-- **Build Tool**: Vite 7
-- **Styling**: Vanilla CSS (CSS Variables, Flexbox/Grid, Glassmorphism, Theme Tokens)
-- **Icons**: Lucide React
-- **Charts**: Chart.js & React-ChartJS-2
-- **PDF Viewing**: PDF.js (`pdfjs-dist`)
-- **Crop**: React Easy Crop
+Built to be general-purpose, not only for this faculty — any company or training body can manage a full training program with the same logic.
 
-### Backend & Infrastructure
-- **API Engine**: PHP 8 (RESTful JSON Endpoints)
-- **Database**: MySQL 8.0 / MariaDB
-- **Containerization**: Docker & Docker Compose
-- **Database GUI**: phpMyAdmin (via Docker)
-- **Security**: Session-based auth, CSRF tokens, strict CORS, input validation, rate limiting, and password hashing (`PASSWORD_ARGON2ID`).
+## Tech
 
----
+- **Frontend** — React 19, Vite 7, React Router 7, Chart.js
+- **Backend** — PHP API (`api/`), MySQL 8
+- **Deploy** — Docker Compose (app + MySQL + phpMyAdmin), Hostinger guide in `HOSTINGER_DEPLOYMENT_GUIDE.md`
 
-## 🚀 Quick Start & Installation
+## Run locally
 
-### Option 1: Using Docker Compose (Recommended)
-
-1. **Clone the repository**:
-   ```bash
-   git clone https://github.com/your-username/nmu-thinktank-training.git
-   cd nmu-thinktank-training
-   ```
-
-2. **Set up Environment Variables**:
-   ```bash
-   cp .env.example .env
-   ```
-
-3. **Launch Containers**:
-   ```bash
-   docker-compose up -d --build
-   ```
-   - App: [http://localhost](http://localhost)
-   - phpMyAdmin: [http://localhost:8080](http://localhost:8080)
-
----
-
-### Option 2: Local Development Setup (Manual)
-
-#### 1. Backend (PHP + MySQL)
-1. Ensure PHP 8.0+ and MySQL are installed.
-2. Create a MySQL database (e.g. `nmu_thinktank`).
-3. Import schema files from `db_dump/`:
-   ```bash
-   mysql -u root -p nmu_thinktank < db_dump/001_initial_schema.sql
-   mysql -u root -p nmu_thinktank < db_dump/002_training_schema.sql
-   ```
-4. Copy `.env.example` to `.env` and fill in your DB credentials:
-   ```env
-   DB_HOST=localhost
-   DB_NAME=nmu_thinktank
-   DB_USER=root
-   DB_PASS=your_password
-   GROQ_API_KEY=your_groq_api_key_here
-   ```
-5. Start PHP server from the project root:
-   ```bash
-   php -S localhost:8000 router.php
-   ```
-
-#### 2. Frontend (React + Vite)
-1. Navigate to the `frontend/` directory:
-   ```bash
-   cd frontend
-   npm install
-   ```
-2. Start the Vite development server:
-   ```bash
-   npm run dev
-   ```
-3. Open [http://localhost:5173](http://localhost:5173) in your browser.
-
----
-
-## ⚙️ Environment Variables
-
-| Variable | Description | Default / Example |
-|---|---|---|
-| `DB_HOST` | Database host | `db` (Docker) or `localhost` |
-| `DB_NAME` | Database name | `nmu_thinktank` |
-| `DB_USER` | Database username | `erth_user` |
-| `DB_PASS` | Database password | `your_secure_password` |
-| `ALLOWED_ORIGINS` | Permitted CORS origins | `http://localhost,http://localhost:5173` |
-| `GROQ_API_KEY` | Groq Cloud AI API key | `gsk_...` |
-| `SMTP_HOST` | Email server host | `smtp.hostinger.com` |
-| `SMTP_USER` | Email sender account | `info@erth.dev` |
-
----
-
-## 📁 Repository Structure
-
-```
-.
-├── api/                  # PHP REST API Endpoints & Logic
-│   ├── admin/            # Administrative endpoints
-│   ├── ai/               # Groq AI proxy & generation logic
-│   ├── auth/             # Login, register, session management
-│   ├── training/         # Courses, topics, content, ideas, approvals
-│   └── config.php        # Central DB & security configuration
-├── db_dump/              # SQL schema migration dumps
-├── frontend/             # React 19 + Vite Frontend SPA
-│   ├── src/
-│   │   ├── components/   # UI components (Header, Sidebar, Cards, Modals)
-│   │   ├── contexts/     # Auth & I18n Contexts
-│   │   ├── pages/        # Page views (Dashboard, Courses, Admin, Leaderboard)
-│   │   └── services/     # API fetch wrapper
-│   └── package.json
-├── docker-compose.yml    # Multi-container Docker orchestration
-├── Dockerfile            # PHP + Apache application container definition
-├── router.php            # Router for PHP built-in web server
-├── README.md             # Project documentation
-└── .env.example          # Environment template
+```bash
+cp .env.example .env
+docker compose up -d
 ```
 
----
+App on http://localhost, phpMyAdmin on http://localhost:8080. See `DEPLOY.md` for full deployment steps.
 
-## 📄 License
+Frontend dev (without Docker):
 
-Distributed under the MIT License. See `LICENSE` for more information.
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+## Docs
+
+- `ERTH_Field_Training_BRD.md` — business requirements, roles, full training flow
+- `design.md` — system design
+- `NMU.md` — New Mansoura University brand / UI design system
+- `ERTH_Training_Platform_TODO.md` — roadmap
+- `DEPLOY.md` / `HOSTINGER_DEPLOYMENT_GUIDE.md` — deployment
+
+## Project structure
+
+- `frontend/` — React + Vite app
+- `api/` — PHP backend (`auth/`, `users/`, `admin/`, `training/`, `ai/`, `notifications/`)
+- `db_dump/` — database dump for first-run import
+- `docker-compose.yml` / `Dockerfile` — Docker setup
+
+## Author
+
+Mohamed Abed ([@M5Abed](https://github.com/M5Abed)) — ERTH Club, Faculty of Computer Science and Engineering, New Mansoura University
